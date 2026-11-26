@@ -115,7 +115,9 @@ class OMCSLock
     uint64_t cur{};
     while (true) {
       cur = LockWord().load(kAcquire);
-      if ((cur & kXLock) == 0) break;
+      if ((cur & kXLock) == 0) [[likely]] {
+        break;
+      }
       std::this_thread::yield();
     }
 
@@ -685,13 +687,17 @@ class OMCSLock
       uint64_t cur;
       while (true) {
         cur = dest_->LockWord().load(kRelaxed);
-        if ((cur & kXLock) == 0) break;
+        if ((cur & kXLock) == 0) [[likely]] {
+          break;
+        }
         std::this_thread::yield();
       }
 
       const auto expected = ver_;
       ver_ = static_cast<uint32_t>(cur);
-      if (((ver_ ^ expected) & mask) == 0) return true;
+      if (((ver_ ^ expected) & mask) == 0) [[likely]] {
+        return true;
+      }
       if (++retry_num_ < max_retry) return false;  // continue with OCC
 
       FallBackToSLock(cur);

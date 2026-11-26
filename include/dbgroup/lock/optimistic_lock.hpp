@@ -591,7 +591,9 @@ class OptimisticLock
           },
           dest_->LockWord(), &cur);
       ver_ = static_cast<uint32_t>(cur);
-      if (((ver_ ^ expected) & mask) == 0) return true;
+      if (((ver_ ^ expected) & mask) == 0) [[likely]] {
+        return true;
+      }
       if (++retry_num_ < max_retry) return false;  // continue with OCC
 
       FallBackToSLock();
