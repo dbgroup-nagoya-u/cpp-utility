@@ -26,6 +26,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 // local sources
@@ -111,6 +112,13 @@ EpochManager<Serial>::AdvanceEpochWorker(  //
     }
     std::this_thread::sleep_until(wake_time);
   }
+}
+
+template <class Serial>
+void
+EpochManager<Serial>::ThrowThreadIDOverflow()
+{
+  throw std::out_of_range{"EpochManager: The thread ID exceeded the capacity."};
 }
 
 /*############################################################################*
