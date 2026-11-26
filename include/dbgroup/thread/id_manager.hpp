@@ -19,6 +19,7 @@
 
 // C++ standard libraries
 #include <cstddef>
+#include <limits>
 #include <memory>
 
 namespace dbgroup::thread
@@ -70,7 +71,11 @@ class IDManager
   GetThreadID()  //
       -> size_t
   {
-    return GetHeartBeater().GetID();
+    const auto id = tls_id_;
+    if (id == kNoID) [[unlikely]] {
+      return AssignID();
+    }
+    return id;
   }
 
   /**
@@ -101,6 +106,13 @@ class IDManager
       -> std::weak_ptr<size_t>;
 
  private:
+  /*##########################################################################*
+   * Internal constants
+   *##########################################################################*/
+
+  /// @brief A sentinel value for indicating no thread ID is cached.
+  static constexpr size_t kNoID = std::numeric_limits<size_t>::max();
+
   /*##########################################################################*
    * Internal classes
    *##########################################################################*/
@@ -133,7 +145,8 @@ class IDManager
     /**
      * @brief Destroy the object.
      *
-     * This destructor removes the heart beat and thread reservation flags.
+     * This destructor invalidates the cached thread ID and removes the heart
+     * beat and thread reservation flags.
      */
     ~HeartBeater();
 
@@ -197,33 +210,31 @@ class IDManager
    *##########################################################################*/
 
   /**
-   * @brief Get the reference to a heart beater.
-   *
-   * When a thread calls this function for the first time, it prepares its
-   * unique ID and heart beat manager.
-   *
-   * @return The reference to a heart beater.
+   * @return The reference to the heart beater of the current thread.
+   * @note This function does not assign a thread ID.
    */
   [[nodiscard]]
-  static auto
-  GetHeartBeater()  //
-      -> const HeartBeater&
-  {
-    thread_local HeartBeater hb{};
-    if (!hb.HasID()) [[unlikely]] {
-      AssignID(hb);
-    }
-    return hb;
-  }
+  static auto GetHeartBeater()  //
+      -> HeartBeater&;
 
   /**
-   * @brief Assign a unique thread ID to a given heart beater.
+   * @brief Assign a unique thread ID to the current thread and cache it.
    *
-   * @param hb The heart beater of the current thread.
+   * If the heart beater of the current thread already has an ID, this function
+   * only caches it.
+   *
+   * @return The thread ID of the current thread.
    * @throw std::range_error if all the thread IDs are reserved.
    */
-  static void AssignID(  //
-      HeartBeater& hb);
+  static auto AssignID()  //
+      -> size_t;
+
+  /*##########################################################################*
+   * Internal member variables
+   *##########################################################################*/
+
+  /// @brief The cached thread ID of the current thread for the fast path.
+  inline static thread_local size_t tls_id_{kNoID};  // NOLINT
 };
 
 }  // namespace dbgroup::thread

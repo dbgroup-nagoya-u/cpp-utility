@@ -114,6 +114,15 @@ TEST_F(IDManagerFixture, GetThreadIDReturnsUniqueIDs)
   ReserveAllThreadIDs();
 }
 
+TEST_F(IDManagerFixture, GetThreadIDReturnsTheSameIDInEachThread)
+{
+  std::thread{[] {
+    const auto id = IDManager::GetThreadID();
+    EXPECT_TRUE(IDManager::IsReserved(id));
+    EXPECT_EQ(IDManager::GetThreadID(), id);
+  }}.join();
+}
+
 TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
 {  //
   ReserveAllThreadIDs();
