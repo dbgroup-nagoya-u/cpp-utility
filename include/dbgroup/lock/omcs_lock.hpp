@@ -23,7 +23,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -105,7 +104,7 @@ class OMCSLock
    * @return An empty guard instance with the current version value.
    *
    * @note This function does not give up reading a version value and continues
-   * with spinlock and back-off.
+   * with busy waiting.
    */
   [[nodiscard]]
   auto
@@ -118,7 +117,7 @@ class OMCSLock
       if ((cur & kXLock) == 0) [[likely]] {
         break;
       }
-      std::this_thread::yield();
+      CPP_UTILITY_SPINLOCK_HINT
     }
 
     return OptGuard{this, static_cast<uint32_t>(cur)};
@@ -690,7 +689,7 @@ class OMCSLock
         if ((cur & kXLock) == 0) [[likely]] {
           break;
         }
-        std::this_thread::yield();
+        CPP_UTILITY_SPINLOCK_HINT
       }
 
       const auto expected = ver_;

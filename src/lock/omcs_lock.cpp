@@ -20,7 +20,6 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <thread>
 #include <utility>
 
 // local sources
@@ -110,9 +109,11 @@ OMCSLock::AcquireSIX(  //
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
     // the acquire load also makes the following load read the latest version
-    while (qnode->lock_state.load(kAcquire) & kIXLock) {
-      std::this_thread::yield();
-    }
+    SpinWithYield(
+        [](const std::atomic_uint64_t* state) noexcept -> bool {
+          return (state->load(kAcquire) & kIXLock) == 0;
+        },
+        &(qnode->lock_state));
     cur = LockWord().load(kAcquire);
   }
 
@@ -201,10 +202,13 @@ OMCSLock::WaitSLock(         //
   auto qid = (cur & kQIDMask) >> kQIDShift;
   auto* const qnode = QNodeHolder::GetQNode(qid);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    while (((cur & kQIDMask) >> kQIDShift) == qid && (cur & kIXLock)) {
-      std::this_thread::yield();
-      cur = LockWord().load(kAcquire);
-    }
+    SpinWithYield(
+        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t qid) noexcept -> bool {
+          if (((*cur & kQIDMask) >> kQIDShift) != qid || (*cur & kIXLock) == 0) return true;
+          *cur = lock.load(kAcquire);
+          return false;
+        },
+        LockWord(), &cur, qid);
     if (((cur & kQIDMask) >> kQIDShift) != qid) {
       QNode* next_ptr;
       while (true) {  // wait until successor fills in its next field
@@ -213,9 +217,11 @@ OMCSLock::WaitSLock(         //
         CPP_UTILITY_SPINLOCK_HINT
       }
 
-      while (next_ptr->lock_state.load(kAcquire) & kIXLock) {
-        std::this_thread::yield();
-      }
+      SpinWithYield(
+          [](const std::atomic_uint64_t* state) noexcept -> bool {
+            return (state->load(kAcquire) & kIXLock) == 0;
+          },
+          &(next_ptr->lock_state));
       cur = LockWord().load(kAcquire);
     }
   }

@@ -20,7 +20,6 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -259,7 +258,7 @@ class OptiQL
         if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
           break;  // released or opportunistically readable
         }
-        std::this_thread::yield();
+        CPP_UTILITY_SPINLOCK_HINT
       }
 
       const auto expected = ver_;
@@ -330,7 +329,7 @@ class OptiQL
    * @return An empty guard instance with the current version value.
    *
    * @note This function does not give up reading a version value and continues
-   * with spinlock and back-off.
+   * with busy waiting.
    */
   [[nodiscard]]
   auto
@@ -343,7 +342,7 @@ class OptiQL
       if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
         break;  // released or opportunistically readable
       }
-      std::this_thread::yield();
+      CPP_UTILITY_SPINLOCK_HINT
     }
 
     return OptGuard{this, static_cast<uint32_t>(cur & kVersionMask)};

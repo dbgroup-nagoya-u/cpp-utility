@@ -583,13 +583,14 @@ class OptimisticLock
       // verify using the optimistic read procedure
       uint64_t cur;
       const auto expected = ver_;
-      SpinWithYield(
-          [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-            std::atomic_thread_fence(kAcquire);
-            *cur = lock.load(kAcquire);
-            return (*cur & kXLock) == kNoLocks;
-          },
-          dest_->LockWord(), &cur);
+      while (true) {
+        std::atomic_thread_fence(kAcquire);
+        cur = dest_->LockWord().load(kAcquire);
+        if ((cur & kXLock) == kNoLocks) [[likely]] {
+          break;
+        }
+        CPP_UTILITY_SPINLOCK_HINT
+      }
       ver_ = static_cast<uint32_t>(cur);
       if (((ver_ ^ expected) & mask) == 0) [[likely]] {
         return true;
@@ -719,7 +720,7 @@ class OptimisticLock
    * @return An empty guard instance with the current version value.
    *
    * @note This function does not give up reading a version value and continues
-   * with spinlock and back-off.
+   * with busy waiting.
    */
   [[nodiscard]]
   auto
@@ -727,12 +728,13 @@ class OptimisticLock
       -> OptGuard
   {
     uint64_t cur{};
-    SpinWithYield(
-        [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-          *cur = lock.load(kAcquire);
-          return (*cur & kXLock) == kNoLocks;
-        },
-        LockWord(), &cur);
+    while (true) {
+      cur = LockWord().load(kAcquire);
+      if ((cur & kXLock) == kNoLocks) [[likely]] {
+        break;
+      }
+      CPP_UTILITY_SPINLOCK_HINT
+    }
     return OptGuard{this, static_cast<uint32_t>(cur)};
   }
 

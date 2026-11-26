@@ -20,7 +20,6 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <thread>
 #include <type_traits>
 
 // local sources
@@ -97,9 +96,11 @@ OptiQL::AcquireX(  //
     // wait until predecessor gives up the lock
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
-    while (!qnode->hold_lock.load(kAcquire)) {
-      std::this_thread::yield();
-    }
+    SpinWithYield(
+        [](const std::atomic_bool* hold_lock) noexcept -> bool {
+          return hold_lock->load(kAcquire);
+        },
+        &(qnode->hold_lock));
     // disable opportunistic read (the flag may have been cleared by successors)
     cur = LockWord().fetch_and(~kOPReadFlag, kAcquire);
   }

@@ -22,7 +22,6 @@
 #include <bit>
 #include <cassert>
 #include <cstdint>
-#include <thread>
 #include <utility>
 
 // local sources
@@ -190,20 +189,24 @@ MCSLock::LockS()  //
   ptr = cur & kPtrMask;
   qnode = std::bit_cast<MCSLock*>(ptr);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    while ((cur & kPtrMask) == ptr && (cur & kIXLock)) {
-      std::this_thread::yield();
-      cur = LockWord().load(kAcquire);
-    }
+    SpinWithYield(
+        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t ptr) noexcept -> bool {
+          if ((*cur & kPtrMask) != ptr || (*cur & kIXLock) == 0) return true;
+          *cur = lock.load(kAcquire);
+          return false;
+        },
+        LockWord(), &cur, ptr);
     if ((cur & kPtrMask) != ptr) {
       while (true) {  // wait for the successor to fill its pointer
         ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
         if (ptr) break;
         CPP_UTILITY_SPINLOCK_HINT
       }
-      auto* const next = std::bit_cast<MCSLock*>(ptr);
-      while (next->LockWord().load(kAcquire) & kIXLock) {
-        std::this_thread::yield();
-      }
+      SpinWithYield(
+          [](std::atomic_ref<uint64_t> next) noexcept -> bool {
+            return (next.load(kAcquire) & kIXLock) == 0;
+          },
+          std::bit_cast<MCSLock*>(ptr)->LockWord());
     }
   }
 end:
@@ -227,9 +230,11 @@ MCSLock::LockSIX()  //
   auto* const tail = std::bit_cast<MCSLock*>(cur & kPtrMask);
   if (tail) {  // wait for the predecessor to release the lock
     tail->LockWord().fetch_add(new_tail & kPtrMask, kRelease);
-    while (qnode->LockWord().load(kAcquire) & kIXLock) {
-      std::this_thread::yield();
-    }
+    SpinWithYield(
+        [](std::atomic_ref<uint64_t> qnode) noexcept -> bool {
+          return (qnode.load(kAcquire) & kIXLock) == 0;
+        },
+        qnode->LockWord());
   }
   return SIXGuard{this, qnode};
 }
