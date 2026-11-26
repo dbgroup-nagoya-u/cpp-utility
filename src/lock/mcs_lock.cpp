@@ -178,7 +178,7 @@ MCSLock::PassLock(  //
   }
 
   auto* const next = std::bit_cast<MCSLock*>(next_ptr);
-  if ((next->LockWord().fetch_xor(kIXLock, kRelease) & kLockMask) == kIXLock) {
+  if ((next->LockWord().fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
     _tls.reset(qnode);
   }
 }

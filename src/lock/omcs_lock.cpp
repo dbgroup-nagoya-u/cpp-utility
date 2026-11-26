@@ -188,7 +188,7 @@ OMCSLock::PassLock(  //
     CPP_UTILITY_SPINLOCK_HINT
   }
 
-  if ((next_ptr->lock_state.fetch_xor(kIXLock, kRelease) & kLockMask) == kIXLock) {
+  if ((next_ptr->lock_state.fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
     tls_holder_.ReleaseQID(qid);
   }
 }
