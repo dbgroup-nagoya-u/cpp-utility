@@ -124,7 +124,7 @@ template <class Comp, class T>
 constexpr auto
 IsEqual(  //
     const T& lhs,
-    const T& rhs)  //
+    const T& rhs) noexcept(noexcept(Comp{}(lhs, rhs)))  //
     -> bool
 {
   return !Comp{}(lhs, rhs) && !Comp{}(rhs, lhs);
@@ -293,8 +293,8 @@ VerNE(  //
  */
 template <class UInt>
 auto
-ByteSwap(    //
-    UInt v)  //
+ByteSwap(             //
+    UInt v) noexcept  //
     -> UInt
 {
   static_assert(                                             //
@@ -370,8 +370,8 @@ IsConvertibleInteger() noexcept  //
  */
 template <class T, class Binary = uint8_t>
 auto
-ConvertToBinaryData(  //
-    const T& src)     //
+ConvertToBinaryData(        //
+    const T& src) noexcept  //
     -> const Binary*
 {
   // NOLINTNEXTLINE(misc-const-correctness): written in integer/floating-point branches
@@ -428,8 +428,8 @@ ConvertToBinaryData(  //
  */
 template <class T, class Binary = uint8_t>
 auto
-ConvertFromBinaryData(        //
-    const Binary* const src)  //
+ConvertFromBinaryData(                 //
+    const Binary* const src) noexcept  //
     -> T
 {
   if constexpr (IsConvertibleInteger<T>()) {

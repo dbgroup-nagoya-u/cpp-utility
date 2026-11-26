@@ -118,13 +118,13 @@ class IDManager
      * Public constructors and assignment operators
      *########################################################################*/
 
-    constexpr HeartBeater() = default;
+    constexpr HeartBeater() noexcept = default;
 
     HeartBeater(const HeartBeater&) = delete;
-    HeartBeater(HeartBeater&&) noexcept = delete;
+    HeartBeater(HeartBeater&&) = delete;
 
     auto operator=(const HeartBeater& obj) -> HeartBeater& = delete;
-    auto operator=(HeartBeater&&) noexcept -> HeartBeater& = delete;
+    auto operator=(HeartBeater&&) -> HeartBeater& = delete;
 
     /*########################################################################*
      * Public destructor
@@ -158,7 +158,7 @@ class IDManager
      */
     [[nodiscard]]
     auto
-    GetID() const  //
+    GetID() const noexcept  //
         -> size_t
     {
       return *id_;

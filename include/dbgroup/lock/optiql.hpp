@@ -278,8 +278,8 @@ class OptiQL
      */
     [[nodiscard]]
     auto
-    TryLockX(                           //
-        const uint32_t mask = kNoMask)  //
+    TryLockX(                                    //
+        const uint32_t mask = kNoMask) noexcept  //
         -> XGuard
     {
       std::atomic_thread_fence(kAcquire);
@@ -354,7 +354,7 @@ class OptiQL
    */
   [[nodiscard]]
   auto
-  LockX()  //
+  LockX() noexcept  //
       -> XGuard
   {
     uint32_t ver{};
@@ -391,7 +391,7 @@ class OptiQL
   [[nodiscard]]
   auto AcquireX(  //
       uint32_t& ver,
-      uint32_t mask)  //
+      uint32_t mask) noexcept  //
       -> XGuard;
 
   /**
@@ -406,7 +406,7 @@ class OptiQL
   void UnlockX(  //
       uint64_t qid,
       uint64_t old_ver,
-      uint64_t new_ver);
+      uint64_t new_ver) noexcept;
 
   /*##########################################################################*
    * Internal constants

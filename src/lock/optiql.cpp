@@ -68,7 +68,7 @@ thread_local QNodeHolder tls_holder{};
 auto
 OptiQL::AcquireX(  //
     uint32_t& ver,
-    const uint32_t mask)  //
+    const uint32_t mask) noexcept  //
     -> XGuard
 {
   const auto qid = tls_holder.GetQID();
@@ -114,7 +114,7 @@ void
 OptiQL::UnlockX(  //
     const uint64_t qid,
     const uint64_t old_ver,
-    const uint64_t new_ver)
+    const uint64_t new_ver) noexcept
 {
   auto* const qnode = QNodeHolder::GetQNode(qid);
 

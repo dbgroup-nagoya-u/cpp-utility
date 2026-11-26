@@ -129,15 +129,15 @@ class StopWatch
    * execution time will be doubly counted.
    */
   void Stop(  //
-      size_t cnt = 1);
+      size_t cnt = 1) noexcept;
 
   /**
    * @param q A target quantile value.
    * @return The latency of given quantile (zero if nothing has been measured).
    */
   [[nodiscard]]
-  auto Quantile(       //
-      double q) const  //
+  auto Quantile(                //
+      double q) const noexcept  //
       -> size_t;
 
   /**

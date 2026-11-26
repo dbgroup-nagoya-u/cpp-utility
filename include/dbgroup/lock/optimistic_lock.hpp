@@ -245,7 +245,7 @@ class OptimisticLock
      */
     [[nodiscard]]
     auto
-    UpgradeToX()  //
+    UpgradeToX() noexcept  //
         -> XGuard
     {
       if (!dest_) [[unlikely]] {
@@ -584,7 +584,7 @@ class OptimisticLock
       uint64_t cur;
       const auto expected = ver_;
       SpinWithYield(
-          [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+          [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
             std::atomic_thread_fence(kAcquire);
             *cur = lock.load(kAcquire);
             return (*cur & kXLock) == kNoLocks;
@@ -633,8 +633,8 @@ class OptimisticLock
      * spinlock and back-off.
      */
     [[nodiscard]]
-    auto TryLockS(                //
-        uint32_t mask = kNoMask)  //
+    auto TryLockS(                         //
+        uint32_t mask = kNoMask) noexcept  //
         -> SGuard;
 
     /**
@@ -645,8 +645,8 @@ class OptimisticLock
      * @retval An empty guard instance otherwise.
      */
     [[nodiscard]]
-    auto TryLockSIX(              //
-        uint32_t mask = kNoMask)  //
+    auto TryLockSIX(                       //
+        uint32_t mask = kNoMask) noexcept  //
         -> SIXGuard;
 
     /**
@@ -657,8 +657,8 @@ class OptimisticLock
      * @retval An empty guard instance otherwise.
      */
     [[nodiscard]]
-    auto TryLockX(                //
-        uint32_t mask = kNoMask)  //
+    auto TryLockX(                         //
+        uint32_t mask = kNoMask) noexcept  //
         -> XGuard;
 
    private:
@@ -726,7 +726,7 @@ class OptimisticLock
   {
     uint64_t cur{};
     SpinWithYield(
-        [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+        [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
           *cur = lock.load(kAcquire);
           return (*cur & kXLock) == kNoLocks;
         },
@@ -746,7 +746,7 @@ class OptimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockS()  //
+  auto LockS() noexcept  //
       -> SGuard;
 
   /**
@@ -757,7 +757,7 @@ class OptimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockSIX()  //
+  auto LockSIX() noexcept  //
       -> SIXGuard;
 
   /**
@@ -768,7 +768,7 @@ class OptimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockX()  //
+  auto LockX() noexcept  //
       -> XGuard;
 
  private:

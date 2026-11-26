@@ -221,7 +221,7 @@ class MCSLock
      */
     [[nodiscard]]
     auto
-    UpgradeToX()  //
+    UpgradeToX() noexcept  //
         -> XGuard
     {
       if (!dest_) [[unlikely]] {
@@ -243,7 +243,7 @@ class MCSLock
      * ownership.
      */
     [[nodiscard]]
-    auto DowngradeToS()  //
+    auto DowngradeToS() noexcept  //
         -> SGuard;
 
    private:
@@ -347,7 +347,7 @@ class MCSLock
      */
     [[nodiscard]]
     auto
-    DowngradeToSIX()  //
+    DowngradeToSIX() noexcept  //
         -> SIXGuard
     {
       return SIXGuard{std::exchange(dest_, nullptr), qnode_};
@@ -362,7 +362,7 @@ class MCSLock
      */
     [[nodiscard]]
     auto
-    DowngradeToS()  //
+    DowngradeToS() noexcept  //
         -> SGuard
     {
       return DowngradeToSIX().DowngradeToS();
@@ -464,7 +464,7 @@ class MCSLock
    * corrupt an internal lock state.
    */
   void UnlockS(  //
-      MCSLock* qnode);
+      MCSLock* qnode) noexcept;
 
   /**
    * @brief Release a shared-with-intent-exclusive lock.
@@ -475,7 +475,7 @@ class MCSLock
    */
   void
   UnlockSIX(  //
-      MCSLock* const qnode)
+      MCSLock* const qnode) noexcept
   {
     if (qnode->LockWord().fetch_xor(kOwned, kAcqRel) & kSMask) {
       return;  // the predecessor's last shared lock holder will pass the lock
@@ -492,7 +492,7 @@ class MCSLock
    * shared lock holders have released the lock.
    */
   void PassLock(  //
-      MCSLock* qnode);
+      MCSLock* qnode) noexcept;
 
   /**
    * @brief Release an exclusive lock.
@@ -503,7 +503,7 @@ class MCSLock
    */
   void
   UnlockX(  //
-      MCSLock* const qnode)
+      MCSLock* const qnode) noexcept
   {
     // X locks have waited for the predecessor's shared lock holders, so no one
     // refers to the owner flag of this node

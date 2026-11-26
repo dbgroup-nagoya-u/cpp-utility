@@ -208,7 +208,7 @@ class PessimisticLock
      */
     [[nodiscard]]
     auto
-    UpgradeToX()  //
+    UpgradeToX() noexcept  //
         -> XGuard
     {
       if (!dest_) [[unlikely]] {
@@ -410,7 +410,7 @@ class PessimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockS()  //
+  auto LockS() noexcept  //
       -> SGuard;
 
   /**
@@ -421,7 +421,7 @@ class PessimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockSIX()  //
+  auto LockSIX() noexcept  //
       -> SIXGuard;
 
   /**
@@ -432,7 +432,7 @@ class PessimisticLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockX()  //
+  auto LockX() noexcept  //
       -> XGuard;
 
  private:

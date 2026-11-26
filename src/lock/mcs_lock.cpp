@@ -118,7 +118,7 @@ MCSLock::LockSIX()  //
 
 void
 MCSLock::UnlockS(  //
-    MCSLock* const qnode)
+    MCSLock* const qnode) noexcept
 {
   const auto this_ptr = std::bit_cast<uint64_t>(qnode);
   auto next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
@@ -154,7 +154,7 @@ MCSLock::UnlockS(  //
 
 void
 MCSLock::PassLock(  //
-    MCSLock* const qnode)
+    MCSLock* const qnode) noexcept
 {
   const auto this_ptr = std::bit_cast<uint64_t>(qnode);
   auto next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
@@ -188,7 +188,7 @@ MCSLock::PassLock(  //
  *############################################################################*/
 
 auto
-MCSLock::SIXGuard::DowngradeToS()  //
+MCSLock::SIXGuard::DowngradeToS() noexcept  //
     -> SGuard
 {
   if (!dest_) [[unlikely]] {
