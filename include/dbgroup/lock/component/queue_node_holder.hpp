@@ -22,15 +22,33 @@
 #include <bit>
 #include <cassert>
 #include <cstdint>
-#include <functional>
-#include <thread>
+#include <span>
 
 // local sources
 #include "dbgroup/constants.hpp"
-#include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock::component
 {
+/*############################################################################*
+ * Global utilities
+ *############################################################################*/
+
+/**
+ * @brief Reserve a unique ID in a given bitmap.
+ *
+ * This function searches the bitmap from a position based on the hash of the
+ * current thread's ID. It is defined out of line because it is called only
+ * when thread local caches are empty.
+ *
+ * @param bitmap A bitmap whose set bits represent reserved IDs. Its size must
+ * be a power of two.
+ * @return A reserved ID.
+ * @note This function spins until it finds an unreserved ID.
+ */
+auto ReserveID(                                       //
+    std::span<std::atomic_uint64_t> bitmap) noexcept  //
+    -> uint32_t;
+
 /**
  * @brief A class for managing thread local QIDs.
  *
@@ -81,14 +99,13 @@ class QueueNodeHolder
   }
 
   /**
-   * @retval 1st: A reserved QID.
-   * @retval 2nd: The corresponding queue node.
+   * @return A cached QID if exist or a newly reserved one otherwise.
    */
   auto
   GetQID() noexcept  //
       -> uint32_t
   {
-    return (cnt_ > 0) ? qid_arr_[--cnt_] : AllocQID();
+    return (cnt_ > 0) ? qid_arr_[--cnt_] : ReserveID(id_buf_);
   }
 
   /**
@@ -202,29 +219,6 @@ class QueueNodeHolder
    *##########################################################################*/
 
   /**
-   * @return A unique QID.
-   */
-  static auto
-  AllocQID() noexcept  //
-      -> uint32_t
-  {
-    constexpr uint32_t kIDBufMask = kIDBufSize - 1U;
-    constexpr uint64_t kFilledIDs = ~0UL;
-    thread_local const auto base = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    for (uint32_t pos = base; true; ++pos) {
-      pos &= kIDBufMask;
-      auto cur = id_buf_[pos].load(kRelaxed);
-      while (cur < kFilledIDs) {
-        const uint32_t cto = std::countr_one(cur);
-        const auto flag = 1UL << cto;
-        cur = id_buf_[pos].fetch_or(flag, kAcquire);
-        if ((cur & flag) == 0UL) return pos * kBitNum + cto;
-        CPP_UTILITY_SPINLOCK_HINT
-      }
-    }
-  }
-
-  /**
    * @brief Cache or free a QID when the cache is full or not yet available.
    *
    * When this holder caches a QID for the first time, this function registers
@@ -260,6 +254,12 @@ class QueueNodeHolder
     constexpr uint32_t kFlagMask = kBitNum - 1U;
     id_buf_[qid / kBitNum].fetch_xor(1UL << (qid & kFlagMask), kRelease);
   }
+
+  /*##########################################################################*
+   * Static assertions
+   *##########################################################################*/
+
+  static_assert(std::has_single_bit(kIDBufSize), "ReserveID requires a power-of-two bitmap.");
 
   /*##########################################################################*
    * Internal member variables
