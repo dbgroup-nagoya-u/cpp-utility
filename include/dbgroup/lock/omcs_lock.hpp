@@ -1001,6 +1001,9 @@ class OMCSLock
 
   static_assert(std::atomic_ref<uint64_t>::is_always_lock_free);
 
+  // guard checks are not required for accessing the thread local holder
+  static_assert(std::is_trivially_destructible_v<QNodeHolder>);
+
   /*##########################################################################*
    * Internal member variables
    *##########################################################################*/

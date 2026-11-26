@@ -20,6 +20,7 @@
 // C++ standard libraries
 #include <atomic>
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <functional>
 #include <thread>
@@ -33,6 +34,13 @@ namespace dbgroup::lock::component
 /**
  * @brief A class for managing thread local QIDs.
  *
+ * This class is trivially destructible so that accessing a thread-local
+ * instance does not require guard checks. Instead, a thread-local releaser is
+ * registered when the instance caches a QID for the first time, and it returns
+ * the cached QIDs at thread exit.
+ *
+ * @note Each thread must have at most one instance per template arguments
+ * (i.e., use this class only as a thread-local variable).
  */
 template <class QNode, size_t kMaxQueueNodeNum = k64Ki>
 class QueueNodeHolder
@@ -54,12 +62,7 @@ class QueueNodeHolder
    * Public destructors
    *##########################################################################*/
 
-  ~QueueNodeHolder()
-  {
-    for (uint32_t i = 0; i < cnt_; ++i) {
-      FreeQID(qid_arr_[i]);
-    }
-  }
+  ~QueueNodeHolder() = default;
 
   /*##########################################################################*
    * Public APIs
@@ -98,14 +101,89 @@ class QueueNodeHolder
       const uint32_t qid) noexcept
   {
     qnodes_[qid].next.store(nullptr, kRelaxed);
-    if (cnt_ < kMaxTLSNum) {
+    if (cnt_ < cap_) {  // `cap_` is zero until a releaser is registered
       qid_arr_[cnt_++] = qid;
     } else {
-      FreeQID(qid);
+      ReleaseQIDSlow(qid);
     }
   }
 
  private:
+  /*##########################################################################*
+   * Internal classes
+   *##########################################################################*/
+
+  /**
+   * @brief A class for returning cached QIDs at thread exit.
+   *
+   */
+  class Releaser
+  {
+   public:
+    /*########################################################################*
+     * Public constructors and assignment operators
+     *########################################################################*/
+
+    /**
+     * @param holder The holder of the current thread.
+     */
+    constexpr explicit Releaser(  //
+        QueueNodeHolder* const holder) noexcept
+        : holder_{holder}
+    {
+    }
+
+    // forbid any copying/moving
+    Releaser(const Releaser&) = delete;
+    Releaser(Releaser&&) = delete;
+    auto operator=(const Releaser&) -> Releaser& = delete;
+    auto operator=(Releaser&&) -> Releaser& = delete;
+
+    /*########################################################################*
+     * Public destructors
+     *########################################################################*/
+
+    /**
+     * @brief Invalidate the cache and return the cached QIDs.
+     *
+     * After this destructor, the holder neither caches QIDs nor registers a
+     * releaser again, so lock operations in later thread-local destructors
+     * allocate and free QIDs directly.
+     */
+    ~Releaser()
+    {
+      holder_->cap_ = 0;
+      holder_->released_ = true;
+      for (uint32_t i = 0; i < holder_->cnt_; ++i) {
+        FreeQID(holder_->qid_arr_[i]);
+      }
+      holder_->cnt_ = 0;
+    }
+
+    /*########################################################################*
+     * Public APIs
+     *########################################################################*/
+
+    /**
+     * @return The holder to be released.
+     */
+    [[nodiscard]]
+    constexpr auto
+    GetHolder() const noexcept  //
+        -> const QueueNodeHolder*
+    {
+      return holder_;
+    }
+
+   private:
+    /*########################################################################*
+     * Internal member variables
+     *########################################################################*/
+
+    /// @brief The holder of the current thread.
+    QueueNodeHolder* holder_{};
+  };
+
   /*##########################################################################*
    * Internal constants
    *##########################################################################*/
@@ -147,6 +225,30 @@ class QueueNodeHolder
   }
 
   /**
+   * @brief Cache or free a QID when the cache is full or not yet available.
+   *
+   * When this holder caches a QID for the first time, this function registers
+   * a releaser of this thread. Note that a thread may cache QIDs allocated by
+   * other threads (e.g., when shared lock holders take over a queue node).
+   *
+   * @param qid A QID to be cached or freed.
+   */
+  [[gnu::noinline]]
+  void
+  ReleaseQIDSlow(  //
+      const uint32_t qid) noexcept
+  {
+    if (cap_ == 0 && !released_) {
+      thread_local const Releaser releaser{this};
+      assert(releaser.GetHolder() == this);  // one holder per thread
+      cap_ = kMaxTLSNum;
+      qid_arr_[cnt_++] = qid;
+      return;
+    }
+    FreeQID(qid);  // the cache is full or this thread is exiting
+  }
+
+  /**
    * @brief Retain a QID for reusing in the future.
    *
    * @param qid A QID to be reused.
@@ -165,6 +267,12 @@ class QueueNodeHolder
 
   /// @brief The number of QIDs in a thread local storage.
   uint32_t cnt_{};
+
+  /// @brief The capacity of the cache (zero before registration and at exit).
+  uint32_t cap_{};
+
+  /// @brief A flag for indicating the releaser of this thread has run.
+  bool released_{};
 
   /// @brief Thread local QIDs.
   uint32_t qid_arr_[kMaxTLSNum] = {};

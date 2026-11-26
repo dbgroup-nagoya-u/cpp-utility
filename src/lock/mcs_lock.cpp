@@ -34,11 +34,133 @@ namespace dbgroup::lock
 namespace
 {
 /*############################################################################*
+ * Local constants
+ *############################################################################*/
+
+/// @brief A tag for indicating no queue node is cached after registration.
+constexpr uintptr_t kEmptyTag = 1;
+
+/// @brief A tag for indicating the deleter of the current thread has run.
+constexpr uintptr_t kReleasedTag = 2;
+
+/*############################################################################*
  * Static variables
  *############################################################################*/
 
-/// @brief A thread local queue node container.
-thread_local std::unique_ptr<MCSLock> _tls{};  // NOLINT
+/**
+ * @brief A thread local queue node cache.
+ *
+ * This variable is trivially destructible so that accessing it does not
+ * require guard checks. Its value is one of the following:
+ * - `nullptr`: no deleter has been registered (the initial state),
+ * - `kEmptyTag`: no queue node is cached,
+ * - `kReleasedTag`: the deleter has run at thread exit, or
+ * - otherwise: the cached queue node.
+ */
+thread_local MCSLock* _tls{};  // NOLINT
+
+/*############################################################################*
+ * Local classes
+ *############################################################################*/
+
+/**
+ * @brief A class for deleting the cached queue node at thread exit.
+ *
+ */
+class QNodeDeleter
+{
+ public:
+  /*##########################################################################*
+   * Public constructors and assignment operators
+   *##########################################################################*/
+
+  constexpr QNodeDeleter() noexcept = default;
+
+  // forbid any copying/moving
+  QNodeDeleter(const QNodeDeleter&) = delete;
+  QNodeDeleter(QNodeDeleter&&) = delete;
+  auto operator=(const QNodeDeleter&) -> QNodeDeleter& = delete;
+  auto operator=(QNodeDeleter&&) -> QNodeDeleter& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  /**
+   * @brief Invalidate the cache and delete the cached queue node.
+   *
+   * After this destructor, lock operations in later thread-local destructors
+   * allocate and delete queue nodes directly.
+   */
+  ~QNodeDeleter()
+  {
+    if (std::bit_cast<uintptr_t>(_tls) > kReleasedTag) {
+      delete _tls;
+    }
+    _tls = std::bit_cast<MCSLock*>(kReleasedTag);
+  }
+};
+
+/*############################################################################*
+ * Local utilities
+ *############################################################################*/
+
+/**
+ * @return A cached queue node if exist or a new one otherwise.
+ */
+auto
+PopQNode()  //
+    -> MCSLock*
+{
+  auto* const qnode = _tls;
+  if (std::bit_cast<uintptr_t>(qnode) > kReleasedTag) {
+    _tls = std::bit_cast<MCSLock*>(kEmptyTag);
+    return qnode;
+  }
+  return new MCSLock{};
+}
+
+/**
+ * @brief Cache or delete a queue node when the cache is not empty.
+ *
+ * When this thread caches a queue node for the first time, this function
+ * registers a deleter. Note that a thread may cache queue nodes allocated by
+ * other threads (e.g., when shared lock holders take over a queue node).
+ *
+ * @param qnode A queue node to be cached or deleted.
+ */
+[[gnu::noinline]]
+void
+PushQNodeSlow(  //
+    MCSLock* const qnode) noexcept
+{
+  const auto cur = std::bit_cast<uintptr_t>(_tls);
+  if (cur == 0) {
+    thread_local const QNodeDeleter deleter{};
+    _tls = qnode;
+  } else if (cur == kReleasedTag) {
+    delete qnode;  // this thread is exiting
+  } else {
+    delete _tls;  // replace the cached node as `std::unique_ptr::reset` did
+    _tls = qnode;
+  }
+}
+
+/**
+ * @brief Cache a queue node for reusing in the future.
+ *
+ * @param qnode A queue node to be cached.
+ */
+void
+PushQNode(  //
+    MCSLock* const qnode) noexcept
+{
+  if (std::bit_cast<uintptr_t>(_tls) == kEmptyTag) {
+    _tls = qnode;
+  } else {
+    PushQNodeSlow(qnode);
+  }
+}
 
 }  // namespace
 
@@ -50,7 +172,7 @@ auto
 MCSLock::LockS()  //
     -> SGuard
 {
-  auto* qnode = _tls ? _tls.release() : new MCSLock{};
+  auto* qnode = PopQNode();
   qnode->LockWord().store(kNull, kRelaxed);
   auto ptr = std::bit_cast<uint64_t>(qnode) | kSLock;
 
@@ -64,7 +186,7 @@ MCSLock::LockS()  //
     CPP_UTILITY_SPINLOCK_HINT
   }
 
-  _tls.reset(qnode);
+  PushQNode(qnode);
   ptr = cur & kPtrMask;
   qnode = std::bit_cast<MCSLock*>(ptr);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
@@ -92,7 +214,7 @@ auto
 MCSLock::LockSIX()  //
     -> SIXGuard
 {
-  auto* const qnode = _tls ? _tls.release() : new MCSLock{};
+  auto* const qnode = PopQNode();
   const auto new_tail = std::bit_cast<uint64_t>(qnode) | kIXLock;
 
   auto cur = LockWord().load(kRelaxed);
@@ -129,7 +251,7 @@ MCSLock::UnlockS(  //
       if (unlock & kLockMask) {
         if (LockWord().compare_exchange_weak(cur, unlock, kRelease, kRelaxed)) return;
       } else if (LockWord().compare_exchange_weak(cur, kNull, kAcqRel, kRelaxed)) {
-        _tls.reset(qnode);
+        PushQNode(qnode);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
@@ -145,7 +267,7 @@ MCSLock::UnlockS(  //
   auto* const next = std::bit_cast<MCSLock*>(next_ptr);
   const auto old = next->LockWord().fetch_sub(kSLock, kAcqRel);
   if ((old & kLockMask) == kSLock) {
-    _tls.reset(qnode);
+    PushQNode(qnode);
   }
   if ((old & (kOwned | kLockMask)) == kSLock) {  // the successor's owner has released the lock
     PassLock(next);
@@ -164,7 +286,7 @@ MCSLock::PassLock(  //
       if (cur & kSMask) {  // the shared lock holders take over this node
         if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
       } else if (LockWord().compare_exchange_weak(cur, kNull, kRelease, kRelaxed)) {
-        _tls.reset(qnode);
+        PushQNode(qnode);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
@@ -179,7 +301,7 @@ MCSLock::PassLock(  //
 
   auto* const next = std::bit_cast<MCSLock*>(next_ptr);
   if ((next->LockWord().fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
-    _tls.reset(qnode);
+    PushQNode(qnode);
   }
 }
 

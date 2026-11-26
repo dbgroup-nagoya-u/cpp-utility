@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cstdint>
 #include <thread>
+#include <type_traits>
 
 // local sources
 #include "dbgroup/constants.hpp"
@@ -59,6 +60,9 @@ using QNodeHolder = component::QueueNodeHolder<QNode, OptiQL::kQNodeNum>;
 thread_local QNodeHolder tls_holder{};
 
 // NOLINTEND
+
+// guard checks are not required for accessing the thread local holder
+static_assert(std::is_trivially_destructible_v<QNodeHolder>);
 }  // namespace
 
 /*############################################################################*
