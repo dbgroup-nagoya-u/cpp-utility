@@ -100,12 +100,6 @@ auto
 IDManager::AssignID()  //
     -> size_t
 {
-  auto& hb = GetHeartBeater();
-  if (hb.HasID()) {
-    tls_id_ = hb.GetID();
-    return tls_id_;
-  }
-
   const auto n = GetMaxThreadNum();
   const auto retry_limit = 2 * n;
   auto id = std::hash<std::thread::id>{}(std::this_thread::get_id()) % n;
@@ -121,7 +115,7 @@ IDManager::AssignID()  //
       id = 0;
     }
   } while (_id_vec[id].load(kRelaxed) || _id_vec[id].exchange(true, kAcquire));
-  hb.SetID(id);
+  GetHeartBeater().SetID(id);
   tls_id_ = id;
   return id;
 }

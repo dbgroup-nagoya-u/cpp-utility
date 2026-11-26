@@ -155,29 +155,6 @@ class IDManager
      *########################################################################*/
 
     /**
-     * @retval true if this object has a unique thread ID.
-     * @retval false otherwise.
-     */
-    [[nodiscard]]
-    auto
-    HasID() const noexcept  //
-        -> bool
-    {
-      return id_.use_count() > 0;
-    }
-
-    /**
-     * @return The assigned ID for this object.
-     */
-    [[nodiscard]]
-    auto
-    GetID() const noexcept  //
-        -> size_t
-    {
-      return *id_;
-    }
-
-    /**
      * @return A weak pointer object to check heart beats of this object.
      */
     [[nodiscard]]
@@ -219,9 +196,6 @@ class IDManager
 
   /**
    * @brief Assign a unique thread ID to the current thread and cache it.
-   *
-   * If the heart beater of the current thread already has an ID, this function
-   * only caches it.
    *
    * @return The thread ID of the current thread.
    * @throw std::range_error if all the thread IDs are reserved.
