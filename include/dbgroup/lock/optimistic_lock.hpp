@@ -40,16 +40,118 @@ class OptimisticLock
 {
  public:
   /*##########################################################################*
-   * Public types
+   * Public type declarations
    *##########################################################################*/
 
-  // forward declarations
+  /**
+   * @brief A scoped guard for shared locks.
+   *
+   */
+  class SGuard;
+
+  /**
+   * @brief A scoped guard for shared-with-intent-exclusive locks.
+   *
+   */
+  class SIXGuard;
+
+  /**
+   * @brief A scoped guard for exclusive locks.
+   *
+   */
   class XGuard;
 
   /**
-   * @brief A class for representing a guard instance for shared locks.
+   * @brief A guard for optimistic reads with version-based verification.
    *
    */
+  class OptGuard;
+
+  /*##########################################################################*
+   * Public constructors and assignment operators
+   *##########################################################################*/
+
+  constexpr OptimisticLock() noexcept = default;
+
+  OptimisticLock(const OptimisticLock&) = delete;
+  OptimisticLock(OptimisticLock&&) = delete;
+
+  auto operator=(const OptimisticLock&) -> OptimisticLock& = delete;
+  auto operator=(OptimisticLock&&) -> OptimisticLock& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  ~OptimisticLock() = default;
+
+  /*##########################################################################*
+   * Optimistic lock APIs
+   *##########################################################################*/
+
+  /**
+   * @return An empty guard instance with the current version value.
+   *
+   * @note This function does not give up reading a version value and continues
+   * with busy waiting.
+   */
+  [[nodiscard]]
+  auto
+  GetVersion() noexcept  //
+      -> OptGuard
+  {
+    uint64_t cur{};
+    while (true) {
+      cur = LockWord().load(kAcquire);
+      if ((cur & kXLock) == kNoLocks) [[likely]] {
+        break;
+      }
+      CPP_UTILITY_SPINLOCK_HINT
+    }
+    return OptGuard{this, static_cast<uint32_t>(cur)};
+  }
+
+  /*##########################################################################*
+   * Pessimistic lock APIs
+   *##########################################################################*/
+
+  /**
+   * @brief Get a shared lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockS() noexcept  //
+      -> SGuard;
+
+  /**
+   * @brief Get a shared-with-intent-exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockSIX() noexcept  //
+      -> SIXGuard;
+
+  /**
+   * @brief Get an exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockX() noexcept  //
+      -> XGuard;
+
+  /*##########################################################################*
+   * Public type definitions
+   *##########################################################################*/
+
   class SGuard
   {
    public:
@@ -147,10 +249,6 @@ class OptimisticLock
     uint32_t ver_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class SIXGuard
   {
    public:
@@ -297,10 +395,6 @@ class OptimisticLock
     uint32_t ver_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class XGuard
   {
    public:
@@ -462,10 +556,6 @@ class OptimisticLock
     uint32_t new_ver_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for optimistic locking.
-   *
-   */
   class OptGuard
   {
    public:
@@ -693,87 +783,6 @@ class OptimisticLock
     /// @brief A flag indicating whether this instance is holding a lock.
     bool has_lock_{};
   };
-
-  /*##########################################################################*
-   * Public constructors and assignment operators
-   *##########################################################################*/
-
-  constexpr OptimisticLock() noexcept = default;
-
-  OptimisticLock(const OptimisticLock&) = delete;
-  OptimisticLock(OptimisticLock&&) = delete;
-
-  auto operator=(const OptimisticLock&) -> OptimisticLock& = delete;
-  auto operator=(OptimisticLock&&) -> OptimisticLock& = delete;
-
-  /*##########################################################################*
-   * Public destructors
-   *##########################################################################*/
-
-  ~OptimisticLock() = default;
-
-  /*##########################################################################*
-   * Optimistic lock APIs
-   *##########################################################################*/
-
-  /**
-   * @return An empty guard instance with the current version value.
-   *
-   * @note This function does not give up reading a version value and continues
-   * with busy waiting.
-   */
-  [[nodiscard]]
-  auto
-  GetVersion() noexcept  //
-      -> OptGuard
-  {
-    uint64_t cur{};
-    while (true) {
-      cur = LockWord().load(kAcquire);
-      if ((cur & kXLock) == kNoLocks) [[likely]] {
-        break;
-      }
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-    return OptGuard{this, static_cast<uint32_t>(cur)};
-  }
-
-  /*##########################################################################*
-   * Pessimistic lock APIs
-   *##########################################################################*/
-
-  /**
-   * @brief Get a shared lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockS() noexcept  //
-      -> SGuard;
-
-  /**
-   * @brief Get a shared-with-intent-exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockSIX() noexcept  //
-      -> SIXGuard;
-
-  /**
-   * @brief Get an exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockX() noexcept  //
-      -> XGuard;
 
  private:
   /*##########################################################################*

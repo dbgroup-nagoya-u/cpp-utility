@@ -38,16 +38,90 @@ class MCSLock
 {
  public:
   /*##########################################################################*
-   * Public types
+   * Public type declarations
    *##########################################################################*/
 
-  // forward declarations
-  class XGuard;
-
   /**
-   * @brief A class for representing a guard instance for shared locks.
+   * @brief A scoped guard for shared locks.
    *
    */
+  class SGuard;
+
+  /**
+   * @brief A scoped guard for shared-with-intent-exclusive locks.
+   *
+   */
+  class SIXGuard;
+
+  /**
+   * @brief A scoped guard for exclusive locks.
+   *
+   */
+  class XGuard;
+
+  /*##########################################################################*
+   * Public constructors and assignment operators
+   *##########################################################################*/
+
+  constexpr MCSLock() noexcept = default;
+
+  MCSLock(const MCSLock&) = delete;
+  MCSLock(MCSLock&&) = delete;
+
+  auto operator=(const MCSLock&) -> MCSLock& = delete;
+  auto operator=(MCSLock&&) -> MCSLock& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  ~MCSLock() = default;
+
+  /*##########################################################################*
+   * Public utility functions
+   *##########################################################################*/
+
+  /**
+   * @brief Get a shared lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockS()  //
+      -> SGuard;
+
+  /**
+   * @brief Get a shared-with-intent-exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockSIX()  //
+      -> SIXGuard;
+
+  /**
+   * @brief Get an exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto
+  LockX()  //
+      -> XGuard
+  {
+    return LockSIX().UpgradeToX();
+  }
+
+  /*##########################################################################*
+   * Public type definitions
+   *##########################################################################*/
+
   class SGuard
   {
    public:
@@ -134,10 +208,6 @@ class MCSLock
     MCSLock* qnode_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class SIXGuard
   {
    public:
@@ -258,10 +328,6 @@ class MCSLock
     MCSLock* qnode_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class XGuard
   {
    public:
@@ -379,65 +445,6 @@ class MCSLock
     /// @brief The corresponding queue node for unlocking.
     MCSLock* qnode_{};
   };
-
-  /*##########################################################################*
-   * Public constructors and assignment operators
-   *##########################################################################*/
-
-  constexpr MCSLock() noexcept = default;
-
-  MCSLock(const MCSLock&) = delete;
-  MCSLock(MCSLock&&) = delete;
-
-  auto operator=(const MCSLock&) -> MCSLock& = delete;
-  auto operator=(MCSLock&&) -> MCSLock& = delete;
-
-  /*##########################################################################*
-   * Public destructors
-   *##########################################################################*/
-
-  ~MCSLock() = default;
-
-  /*##########################################################################*
-   * Public utility functions
-   *##########################################################################*/
-
-  /**
-   * @brief Get a shared lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockS()  //
-      -> SGuard;
-
-  /**
-   * @brief Get a shared-with-intent-exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockSIX()  //
-      -> SIXGuard;
-
-  /**
-   * @brief Get an exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto
-  LockX()  //
-      -> XGuard
-  {
-    return LockSIX().UpgradeToX();
-  }
 
  private:
   /*##########################################################################*
