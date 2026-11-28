@@ -388,7 +388,7 @@ ConvertToBinaryData(        //
     }
     const auto swapped = ByteSwap(v);
     std::memcpy(&buf, &swapped, sizeof(T));
-    return std::bit_cast<const Binary*>(&buf);
+    return reinterpret_cast<const Binary*>(&buf);
   } else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
     /*------------------------*
      * Floating point numbers
@@ -402,17 +402,17 @@ ConvertToBinaryData(        //
     }
     const auto swapped = ByteSwap(v);
     std::memcpy(&buf, &swapped, sizeof(T));
-    return std::bit_cast<const Binary*>(&buf);
+    return reinterpret_cast<const Binary*>(&buf);
   } else if constexpr (std::is_pointer_v<T>) {
     /*------------------------*
      * Pointers
      *------------------------*/
-    return std::bit_cast<const Binary*>(src);
+    return reinterpret_cast<const Binary*>(src);
   } else {
     /*------------------------*
      * Others (including arrays)
      *------------------------*/
-    return std::bit_cast<const Binary*>(&src);
+    return reinterpret_cast<const Binary*>(&src);
   }
 }
 
