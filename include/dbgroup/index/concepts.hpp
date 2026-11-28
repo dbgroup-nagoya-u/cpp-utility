@@ -22,7 +22,11 @@
 #include <cstddef>
 #include <optional>
 #include <tuple>
+#include <utility>
 #include <vector>
+
+// local sources
+#include "dbgroup/index/utility.hpp"
 
 namespace dbgroup::index
 {
@@ -46,7 +50,8 @@ HasRead() noexcept  //
 template <class Iterator, class Key, class Payload>
 concept IteratorConcept = requires(Iterator& it) {
   { ++it };
-  { *it } -> std::same_as<std::pair<Key, Payload>>;
+  // read-only keys/payloads (i.e., pointers to read-only data) are also allowed
+  { *it } -> std::convertible_to<std::pair<ReadOnly<Key>, ReadOnly<Payload>>>;
   { static_cast<bool>(it) } -> std::same_as<bool>;
 };
 
@@ -309,6 +314,23 @@ HasDeleteWithBuf() noexcept  //
     -> bool
 {
   return HasDeleteWithBufMethod<Index, Key, Payload>;
+}
+
+template <class Index, class Key, class Payload>
+concept HasDeleteIfWithBufMethod = requires(Index& idx,
+                                            Key key,
+                                            size_t key_len,
+                                            typename Index::PayloadBuf* old,
+                                            Predicate<Payload> keep_if) {
+  { idx.Delete(key, key_len, old, keep_if) } -> std::same_as<bool>;
+};
+
+template <class Index, class Key, class Payload>
+constexpr auto
+HasDeleteIfWithBuf() noexcept  //
+    -> bool
+{
+  return HasDeleteIfWithBufMethod<Index, Key, Payload>;
 }
 
 }  // namespace dbgroup::index
