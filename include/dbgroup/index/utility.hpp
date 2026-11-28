@@ -499,6 +499,18 @@ using Merger = size_t (*)(const WOPtr<Payload>* old_pay,
                           WOPtr<Payload>* out_pay);
 
 /**
+ * @brief A function for checking whether a payload satisfies a condition.
+ *
+ * The arguments are a payload and its length. The payload is aligned for the
+ * payload class. Since this function may be called multiple times due to
+ * retries, it must not have side effects.
+ *
+ * @tparam Payload A payload class.
+ */
+template <class Payload>
+using Predicate = bool (*)(const WOPtr<Payload>* pay, size_t pay_len);
+
+/**
  * @brief A buffer for receiving payloads from indexes.
  *
  * @tparam Payload A payload class.
