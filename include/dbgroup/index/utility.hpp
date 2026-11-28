@@ -478,6 +478,11 @@ ConvertFromBinaryData(                 //
 template <class T>
 using WOPtr = std::conditional_t<IsVarLenData<T>(), std::remove_pointer_t<T>, T>;
 
+/// @brief A data class for reading data (a pointer to read-only data for
+/// variable-length data).
+template <class T>
+using ReadOnly = std::conditional_t<IsVarLenData<T>(), const WOPtr<T>*, T>;
+
 /**
  * @brief A function for merging a payload with a given payload or delta.
  *
@@ -525,19 +530,18 @@ struct PayloadBuf {  // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-memb
 
   /**
    * @return A stored payload.
-   * @note For variable-length payloads, this function returns the pointer to
-   * this buffer.
+   * @note For variable-length payloads, this function returns the read-only
+   * pointer to this buffer.
    */
   [[nodiscard]]
-  constexpr auto
+  auto
   Get() const noexcept  //
-      -> Payload
+      -> ReadOnly<Payload>
   {
-    auto* const addr = std::bit_cast<void*>(&data[0]);
     if constexpr (IsVarLenData<Payload>()) {
-      return std::bit_cast<Payload>(addr);
+      return reinterpret_cast<ReadOnly<Payload>>(&data[0]);
     } else {
-      return *std::bit_cast<Payload*>(addr);
+      return *reinterpret_cast<const Payload*>(&data[0]);
     }
   }
 
