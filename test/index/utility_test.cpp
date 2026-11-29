@@ -173,7 +173,7 @@ class BinaryConverterFixture : public ::testing::Test
   void
   VerifyRestore()
   {
-    for (const auto& v : values_) {
+    for (const auto v : values_) {
       const auto* const bin_data = ConvertToBinaryData(v);
       const auto restored = ConvertFromBinaryData<T>(bin_data);
       ASSERT_EQ(v, restored);
@@ -185,7 +185,7 @@ class BinaryConverterFixture : public ::testing::Test
   {
     alignas(sizeof(T)) uint8_t page[sizeof(T) * 2]{};
     for (size_t offset = 1; offset < sizeof(T); ++offset) {
-      for (const auto& v : values_) {
+      for (const auto v : values_) {
         std::memcpy(&page[offset], ConvertToBinaryData(v), sizeof(T));
         const auto restored = ConvertFromBinaryData<T>(&page[offset]);
         ASSERT_EQ(v, restored);
@@ -470,10 +470,10 @@ TEST(  //
 {
   lock::OptimisticLock lock{};
   {
-    auto&& grd = lock.LockX();
+    auto grd = lock.LockX();
     VerIncrement<kInsDelMask>(grd);
   }
-  auto&& grd = lock.GetVersion();
+  const auto grd = lock.GetVersion();
   EXPECT_EQ(grd.GetVersion() + kInsDelMask, 0);
 }
 

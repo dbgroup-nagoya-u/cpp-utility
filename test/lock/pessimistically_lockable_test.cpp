@@ -183,7 +183,7 @@ TYPED_TEST(  //
     UpgradeToXWithDowngradedSIXLockHoldXLock)
 {
   {
-    auto&& x_guard = this->lock_.LockX().DowngradeToSIX().UpgradeToX();
+    const auto x_guard = this->lock_.LockX().DowngradeToSIX().UpgradeToX();
     ASSERT_TRUE(x_guard);
     this->RunInAnotherThread([this] { return this->lock_.LockS(); }, kExpectFail);
   }
@@ -251,7 +251,7 @@ TYPED_TEST(  //
     DowngradeToSWithDowngradedSIXLockHoldSLock)
 {
   {
-    auto&& s_guard = this->lock_.LockX().DowngradeToSIX().DowngradeToS();
+    const auto s_guard = this->lock_.LockX().DowngradeToSIX().DowngradeToS();
     ASSERT_TRUE(s_guard);
     this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   }
@@ -303,7 +303,7 @@ TYPED_TEST(  //
     MoveConstructionWithXLockTransferOwnership)
 {
   {
-    auto&& src = this->lock_.LockX();
+    auto src = this->lock_.LockX();
     auto dst = std::move(src);
     EXPECT_FALSE(src);  // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
     EXPECT_TRUE(dst);
@@ -316,7 +316,7 @@ TYPED_TEST(  //
     PessimisticLockFixture,
     MoveAssignmentWithXLockReleaseOldLock)
 {
-  auto&& x_guard = this->lock_.LockX();
+  auto x_guard = this->lock_.LockX();
   this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   x_guard = typename TypeParam::XGuard{};  // release the held lock
   this->t_.join();
@@ -327,7 +327,7 @@ TYPED_TEST(  //
     PessimisticLockFixture,
     MoveAssignmentWithSLockReleaseOldLock)
 {
-  auto&& s_guard = this->lock_.LockS();
+  auto s_guard = this->lock_.LockS();
   this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   s_guard = typename TypeParam::SGuard{};  // release the held lock
   this->t_.join();

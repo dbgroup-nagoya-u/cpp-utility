@@ -81,7 +81,7 @@ class EpochManagerFixture : public ::testing::Test
   void
   GlobalEpochWithGuardProgressOverTime()
   {
-    [[maybe_unused]] const auto& grd = epoch_manager_->CreateEpochGuard();
+    [[maybe_unused]] const auto grd = epoch_manager_->CreateEpochGuard();
     auto prev = epoch_manager_->GetCurrentEpoch();
     for (size_t i = 0; i < kLoopNum; ++i) {
       Serial cur;
@@ -114,7 +114,7 @@ class EpochManagerFixture : public ::testing::Test
   void
   MinEpochWithGuardNotExceedProtectedEpoch()
   {
-    [[maybe_unused]] const auto& grd = epoch_manager_->CreateEpochGuard();
+    [[maybe_unused]] const auto grd = epoch_manager_->CreateEpochGuard();
     // the guard has entered an epoch before the current one
     const auto protected_epoch = --epoch_manager_->GetCurrentEpoch();
     for (size_t i = 0; i < kLoopNum; ++i) {
