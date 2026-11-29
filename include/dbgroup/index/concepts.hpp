@@ -316,23 +316,6 @@ HasDeleteWithBuf() noexcept  //
   return HasDeleteWithBufMethod<Index, Key, Payload>;
 }
 
-template <class Index, class Key, class Payload>
-concept HasDeleteIfWithBufMethod = requires(Index& idx,
-                                            Key key,
-                                            size_t key_len,
-                                            typename Index::PayloadBuf* old,
-                                            Predicate<Payload> keep_if) {
-  { idx.Delete(key, key_len, old, keep_if) } -> std::same_as<bool>;
-};
-
-template <class Index, class Key, class Payload>
-constexpr auto
-HasDeleteIfWithBuf() noexcept  //
-    -> bool
-{
-  return HasDeleteIfWithBufMethod<Index, Key, Payload>;
-}
-
 }  // namespace dbgroup::index
 
 #endif  // CPP_UTILITY_DBGROUP_INDEX_CONCEPTS_HPP_
