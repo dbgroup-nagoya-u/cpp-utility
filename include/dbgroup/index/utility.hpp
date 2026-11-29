@@ -153,16 +153,21 @@ GetSrcAddr(                 //
  *
  * @tparam Entry std::pair or std::tuple for storing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target key.
- * @retval 2nd: A target payload.
+ * @retval 1st: A reference to a target key in the entry.
+ * @retval 2nd: A reference to a target payload in the entry.
  * @retval 3rd: The length of a target key.
  * @retval 4th: The length of a target payload.
+ * @note The returned references are valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParseEntry(                       //
     const Entry& entry) noexcept  //
-    -> std::tuple<std::tuple_element_t<0, Entry>, std::tuple_element_t<1, Entry>, size_t, size_t>
+    -> std::tuple<const std::tuple_element_t<0, Entry>&,
+                  const std::tuple_element_t<1, Entry>&,
+                  size_t,
+                  size_t>
 {
   using Key = std::tuple_element_t<0, Entry>;
   using Payload = std::tuple_element_t<1, Entry>;
@@ -171,7 +176,8 @@ ParseEntry(                       //
   static_assert(2 <= kTupleSize && kTupleSize <= 4);
 
   if constexpr (kTupleSize == 4) {
-    return entry;
+    const auto& [key, payload, key_len, pay_len] = entry;
+    return {key, payload, key_len, pay_len};
   } else if constexpr (kTupleSize == 3) {
     const auto& [key, payload, key_len] = entry;
     return {key, payload, key_len, sizeof(Payload)};
@@ -181,19 +187,24 @@ ParseEntry(                       //
   }
 }
 
+template <class Entry>
+void ParseEntry(const Entry&&) = delete;  // avoid dangling references
+
 /**
  * @brief Parse and extract a key from an entry for bulkload.
  *
  * @tparam Entry std::pair or std::tuple for containing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target key.
+ * @retval 1st: A reference to a target key in the entry.
  * @retval 2nd: The length of a target key.
+ * @note The returned reference is valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParseKey(                         //
     const Entry& entry) noexcept  //
-    -> std::pair<std::tuple_element_t<0, Entry>, size_t>
+    -> std::pair<const std::tuple_element_t<0, Entry>&, size_t>
 {
   using Key = std::tuple_element_t<0, Entry>;
 
@@ -212,19 +223,24 @@ ParseKey(                         //
   }
 }
 
+template <class Entry>
+void ParseKey(const Entry&&) = delete;  // avoid dangling references
+
 /**
  * @brief Parse and extract a payload from an entry for bulkload.
  *
  * @tparam Entry std::pair or std::tuple for storing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target payload.
+ * @retval 1st: A reference to a target payload in the entry.
  * @retval 2nd: The length of a target payload.
+ * @note The returned reference is valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParsePayload(                     //
     const Entry& entry) noexcept  //
-    -> std::tuple<std::tuple_element_t<1, Entry>, size_t>
+    -> std::tuple<const std::tuple_element_t<1, Entry>&, size_t>
 {
   using Payload = std::tuple_element_t<1, Entry>;
 
@@ -242,6 +258,9 @@ ParsePayload(                     //
     return {payload, sizeof(Payload)};
   }
 }
+
+template <class Entry>
+void ParsePayload(const Entry&&) = delete;  // avoid dangling references
 
 /**
  * @brief Increment a version value using a given bitmask.
