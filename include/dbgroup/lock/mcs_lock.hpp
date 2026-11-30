@@ -19,11 +19,13 @@
 
 // C++ standard libraries
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
 
 // local sources
+#include "dbgroup/constants.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -36,255 +38,26 @@ class MCSLock
 {
  public:
   /*##########################################################################*
-   * Public types
+   * Public type declarations
    *##########################################################################*/
 
-  // forward declarations
+  /**
+   * @brief A scoped guard for shared locks.
+   *
+   */
+  class SGuard;
+
+  /**
+   * @brief A scoped guard for shared-with-intent-exclusive locks.
+   *
+   */
+  class SIXGuard;
+
+  /**
+   * @brief A scoped guard for exclusive locks.
+   *
+   */
   class XGuard;
-
-  /**
-   * @brief A class for representing a guard instance for shared locks.
-   *
-   */
-  class SGuard
-  {
-   public:
-    /*########################################################################*
-     * Public constructors and assignment operators
-     *########################################################################*/
-
-    constexpr SGuard() noexcept = default;
-
-    /**
-     * @param dest The address of a target lock.
-     * @param qnode The corresponding queue node for unlocking.
-     */
-    constexpr SGuard(  //
-        MCSLock* const dest,
-        MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
-    {
-    }
-
-    SGuard(const SGuard&) = delete;
-
-    constexpr SGuard(  //
-        SGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const SGuard&) -> SGuard& = delete;
-
-    auto operator=(             //
-        SGuard&& rhs) noexcept  //
-        -> SGuard&;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~SGuard();
-
-    /*########################################################################*
-     * Public APIs
-     *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
-  };
-
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
-  class SIXGuard
-  {
-   public:
-    /*########################################################################*
-     * Public constructors and assignment operators
-     *########################################################################*/
-
-    constexpr SIXGuard() noexcept = default;
-
-    /**
-     * @param dest The address of a target lock.
-     * @param qnode The corresponding queue node for unlocking.
-     */
-    constexpr SIXGuard(  //
-        MCSLock* const dest,
-        MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
-    {
-    }
-
-    SIXGuard(const SIXGuard&) = delete;
-
-    constexpr SIXGuard(  //
-        SIXGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
-
-    auto operator=(               //
-        SIXGuard&& rhs) noexcept  //
-        -> SIXGuard&;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~SIXGuard();
-
-    /*########################################################################*
-     * Public APIs
-     *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
-
-    /**
-     * @brief Upgrade this lock to an X lock.
-     *
-     * @return The lock guard for an X lock.
-     * @note After calling the function, this lock guard abandons the lock's
-     * ownership.
-     */
-    [[nodiscard]]
-    auto UpgradeToX()  //
-        -> XGuard;
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
-  };
-
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
-  class XGuard
-  {
-   public:
-    /*########################################################################*
-     * Public constructors and assignment operators
-     *########################################################################*/
-
-    constexpr XGuard() noexcept = default;
-
-    /**
-     * @param dest The address of a target lock.
-     * @param qnode The corresponding queue node for unlocking.
-     */
-    constexpr XGuard(  //
-        MCSLock* const dest,
-        MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
-    {
-    }
-
-    XGuard(const XGuard&) = delete;
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    auto operator=(             //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~XGuard();
-
-    /*########################################################################*
-     * Public APIs
-     *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
-
-    /**
-     * @brief Downgrade this lock to an SIX lock.
-     *
-     * @return The lock guard for an SIX lock.
-     * @note After calling the function, this lock guard abandons the lock's
-     * ownership.
-     * @note This function does not do anything actually due to a queue lock
-     * structure.
-     */
-    [[nodiscard]]
-    auto
-    DowngradeToSIX()  //
-        -> SIXGuard
-    {
-      return SIXGuard{std::exchange(dest_, nullptr), qnode_};
-    }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
-  };
 
   /*##########################################################################*
    * Public constructors and assignment operators
@@ -338,8 +111,340 @@ class MCSLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockX()  //
-      -> XGuard;
+  auto
+  LockX()  //
+      -> XGuard
+  {
+    return LockSIX().UpgradeToX();
+  }
+
+  /*##########################################################################*
+   * Public type definitions
+   *##########################################################################*/
+
+  class SGuard
+  {
+   public:
+    /*########################################################################*
+     * Public constructors and assignment operators
+     *########################################################################*/
+
+    constexpr SGuard() noexcept = default;
+
+    /**
+     * @param dest The address of a target lock.
+     * @param qnode The corresponding queue node for unlocking.
+     */
+    constexpr SGuard(  //
+        MCSLock* const dest,
+        MCSLock* const qnode) noexcept
+        : dest_{dest}
+        , qnode_{qnode}
+    {
+    }
+
+    SGuard(const SGuard&) = delete;
+
+    constexpr SGuard(  //
+        SGuard&& obj) noexcept
+        : dest_{std::exchange(obj.dest_, nullptr)}
+        , qnode_{obj.qnode_}
+    {
+    }
+
+    auto operator=(const SGuard&) -> SGuard& = delete;
+
+    auto
+    operator=(                  //
+        SGuard&& rhs) noexcept  //
+        -> SGuard&
+    {
+      if (dest_) {
+        dest_->UnlockS(qnode_);
+      }
+      dest_ = std::exchange(rhs.dest_, nullptr);
+      qnode_ = rhs.qnode_;
+      return *this;
+    }
+
+    /*########################################################################*
+     * Public destructors
+     *########################################################################*/
+
+    /**
+     * @brief Destroy this instance and release a lock if holding.
+     *
+     */
+    ~SGuard()
+    {
+      if (dest_) {
+        dest_->UnlockS(qnode_);
+      }
+    }
+
+    /*########################################################################*
+     * Public APIs
+     *########################################################################*/
+
+    /**
+     * @retval true if this instance has the lock ownership.
+     * @retval false otherwise.
+     */
+    constexpr explicit
+    operator bool() const noexcept
+    {
+      return dest_;
+    }
+
+   private:
+    /*########################################################################*
+     * Internal member variables
+     *########################################################################*/
+
+    /// @brief The address of a target lock.
+    MCSLock* dest_{};
+
+    /// @brief The corresponding queue node for unlocking.
+    MCSLock* qnode_{};
+  };
+
+  class SIXGuard
+  {
+   public:
+    /*########################################################################*
+     * Public constructors and assignment operators
+     *########################################################################*/
+
+    constexpr SIXGuard() noexcept = default;
+
+    /**
+     * @param dest The address of a target lock.
+     * @param qnode The corresponding queue node for unlocking.
+     */
+    constexpr SIXGuard(  //
+        MCSLock* const dest,
+        MCSLock* const qnode) noexcept
+        : dest_{dest}
+        , qnode_{qnode}
+    {
+    }
+
+    SIXGuard(const SIXGuard&) = delete;
+
+    constexpr SIXGuard(  //
+        SIXGuard&& obj) noexcept
+        : dest_{std::exchange(obj.dest_, nullptr)}
+        , qnode_{obj.qnode_}
+    {
+    }
+
+    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
+
+    auto
+    operator=(                    //
+        SIXGuard&& rhs) noexcept  //
+        -> SIXGuard&
+    {
+      if (dest_) {
+        dest_->UnlockSIX(qnode_);
+      }
+      dest_ = std::exchange(rhs.dest_, nullptr);
+      qnode_ = rhs.qnode_;
+      return *this;
+    }
+
+    /*########################################################################*
+     * Public destructors
+     *########################################################################*/
+
+    /**
+     * @brief Destroy this instance and release a lock if holding.
+     *
+     */
+    ~SIXGuard()
+    {
+      if (dest_) {
+        dest_->UnlockSIX(qnode_);
+      }
+    }
+
+    /*########################################################################*
+     * Public APIs
+     *########################################################################*/
+
+    /**
+     * @retval true if this instance has the lock ownership.
+     * @retval false otherwise.
+     */
+    constexpr explicit
+    operator bool() const noexcept
+    {
+      return dest_;
+    }
+
+    /**
+     * @brief Upgrade this lock to an X lock.
+     *
+     * @return The lock guard for an X lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto
+    UpgradeToX() noexcept  //
+        -> XGuard
+    {
+      if (!dest_) [[unlikely]] {
+        return XGuard{};
+      }
+
+      while (qnode_->LockWord().load(kAcquire) & kSMask) {
+        // wait for shared lock holders to release their locks
+        CPP_UTILITY_SPINLOCK_HINT
+      }
+      return XGuard{std::exchange(dest_, nullptr), qnode_};
+    }
+
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto DowngradeToS() noexcept  //
+        -> SGuard;
+
+   private:
+    /*########################################################################*
+     * Internal member variables
+     *########################################################################*/
+
+    /// @brief The address of a target lock.
+    MCSLock* dest_{};
+
+    /// @brief The corresponding queue node for unlocking.
+    MCSLock* qnode_{};
+  };
+
+  class XGuard
+  {
+   public:
+    /*########################################################################*
+     * Public constructors and assignment operators
+     *########################################################################*/
+
+    constexpr XGuard() noexcept = default;
+
+    /**
+     * @param dest The address of a target lock.
+     * @param qnode The corresponding queue node for unlocking.
+     */
+    constexpr XGuard(  //
+        MCSLock* const dest,
+        MCSLock* const qnode) noexcept
+        : dest_{dest}
+        , qnode_{qnode}
+    {
+    }
+
+    XGuard(const XGuard&) = delete;
+
+    constexpr XGuard(  //
+        XGuard&& obj) noexcept
+        : dest_{std::exchange(obj.dest_, nullptr)}
+        , qnode_{obj.qnode_}
+    {
+    }
+
+    auto operator=(const XGuard&) -> XGuard& = delete;
+
+    auto
+    operator=(                  //
+        XGuard&& rhs) noexcept  //
+        -> XGuard&
+    {
+      if (dest_) {
+        dest_->UnlockX(qnode_);
+      }
+      dest_ = std::exchange(rhs.dest_, nullptr);
+      qnode_ = rhs.qnode_;
+      return *this;
+    }
+
+    /*########################################################################*
+     * Public destructors
+     *########################################################################*/
+
+    /**
+     * @brief Destroy this instance and release a lock if holding.
+     *
+     */
+    ~XGuard()
+    {
+      if (dest_) {
+        dest_->UnlockX(qnode_);
+      }
+    }
+
+    /*########################################################################*
+     * Public APIs
+     *########################################################################*/
+
+    /**
+     * @retval true if this instance has the lock ownership.
+     * @retval false otherwise.
+     */
+    constexpr explicit
+    operator bool() const noexcept
+    {
+      return dest_;
+    }
+
+    /**
+     * @brief Downgrade this lock to an SIX lock.
+     *
+     * @return The lock guard for an SIX lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     * @note This function does not do anything actually due to a queue lock
+     * structure.
+     */
+    [[nodiscard]]
+    auto
+    DowngradeToSIX() noexcept  //
+        -> SIXGuard
+    {
+      return SIXGuard{std::exchange(dest_, nullptr), qnode_};
+    }
+
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto
+    DowngradeToS() noexcept  //
+        -> SGuard
+    {
+      return DowngradeToSIX().DowngradeToS();
+    }
+
+   private:
+    /*########################################################################*
+     * Internal member variables
+     *########################################################################*/
+
+    /// @brief The address of a target lock.
+    MCSLock* dest_{};
+
+    /// @brief The corresponding queue node for unlocking.
+    MCSLock* qnode_{};
+  };
 
  private:
   /*##########################################################################*
@@ -366,7 +471,7 @@ class MCSLock
    * corrupt an internal lock state.
    */
   void UnlockS(  //
-      MCSLock* qnode);
+      MCSLock* qnode) noexcept;
 
   /**
    * @brief Release a shared-with-intent-exclusive lock.
@@ -375,8 +480,26 @@ class MCSLock
    * @note If a thread calls this function without acquiring an SIX lock, it
    * will corrupt an internal lock state.
    */
-  void UnlockSIX(  //
-      MCSLock* qnode);
+  void
+  UnlockSIX(  //
+      MCSLock* const qnode) noexcept
+  {
+    if (qnode->LockWord().fetch_xor(kOwned, kAcqRel) & kSMask) {
+      return;  // the predecessor's last shared lock holder will pass the lock
+    }
+    PassLock(qnode);
+  }
+
+  /**
+   * @brief Pass a lock to the successor and release a given queue node.
+   *
+   * @param qnode The queue node corresponding to this lock.
+   * @note This function must be called by the last thread that releases the
+   * lock, i.e., after both the owner of the queue node and the predecessor's
+   * shared lock holders have released the lock.
+   */
+  void PassLock(  //
+      MCSLock* qnode) noexcept;
 
   /**
    * @brief Release an exclusive lock.
@@ -385,8 +508,43 @@ class MCSLock
    * @note If a thread calls this function without acquiring an X lock, it will
    * corrupt an internal lock state.
    */
-  void UnlockX(  //
-      MCSLock* qnode);
+  void
+  UnlockX(  //
+      MCSLock* const qnode) noexcept
+  {
+    // X locks have waited for the predecessor's shared lock holders, so no one
+    // refers to the owner flag of this node
+    assert((qnode->LockWord().load(kRelaxed) & kLockMask) == kNoLocks);
+    PassLock(qnode);
+  }
+
+  /*##########################################################################*
+   * Internal constants
+   *##########################################################################*/
+
+  /// @brief The `uintptr_t` of nullptr.
+  static constexpr uint64_t kNull = 0;
+
+  /// @brief A lock state representing no locks.
+  static constexpr uint64_t kNoLocks = 0b000;
+
+  /// @brief A lock state representing a shared lock.
+  static constexpr uint64_t kSLock = 1UL << 47UL;
+
+  /// @brief A lock state representing an intent-exclusive lock.
+  static constexpr uint64_t kIXLock = 1UL << 62UL;
+
+  /// @brief A flag in queue nodes for indicating that their owners hold locks.
+  static constexpr uint64_t kOwned = 1UL << 63UL;
+
+  /// @brief A bit mask for extracting a node pointer.
+  static constexpr uint64_t kPtrMask = kSLock - 1UL;
+
+  /// @brief A bit mask for extracting a lock state.
+  static constexpr uint64_t kLockMask = ~(kPtrMask | kOwned);
+
+  /// @brief A bit mask for extracting a sharedlock state.
+  static constexpr uint64_t kSMask = kLockMask ^ kIXLock;
 
   /*##########################################################################*
    * Static assertions

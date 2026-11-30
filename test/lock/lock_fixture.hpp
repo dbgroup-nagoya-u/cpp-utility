@@ -174,7 +174,7 @@ class LockFixture : public ::testing::Test
       const bool expect_success)
   {
     std::promise<void> p{};
-    auto&& f = p.get_future();
+    const auto f = p.get_future();
     t_ = std::thread{[func = std::forward<Func>(func)](std::promise<void> p) mutable {
                        if constexpr (std::is_void_v<std::invoke_result_t<Func&>>) {
                          func();
@@ -213,17 +213,17 @@ class LockFixture : public ::testing::Test
                                typename Lock::XGuard>;
     switch (lock_type) {
       case kSLock: {
-        auto&& guard = lock_.LockS();
+        auto guard = lock_.LockS();
         EXPECT_TRUE(guard);
         return Guard{std::move(guard)};
       }
       case kSIXLock: {
-        auto&& guard = lock_.LockSIX();
+        auto guard = lock_.LockSIX();
         EXPECT_TRUE(guard);
         return Guard{std::move(guard)};
       }
       case kXLock: {
-        auto&& guard = lock_.LockX();
+        auto guard = lock_.LockX();
         EXPECT_TRUE(guard);
         return Guard{std::move(guard)};
       }
@@ -249,7 +249,7 @@ class LockFixture : public ::testing::Test
     requires PessimisticallyLockable<Lock>
   {
     {
-      [[maybe_unused]] const auto& guard = GetLock(with_lock_type);
+      [[maybe_unused]] const auto guard = GetLock(with_lock_type);
       RunInAnotherThread([this, lock_type] { return GetLock(lock_type); }, expect_success);
     }
     t_.join();
@@ -268,9 +268,65 @@ class LockFixture : public ::testing::Test
     requires PessimisticallyLockable<Lock>
   {
     {
-      [[maybe_unused]] const auto& six_guard = lock_.LockX().DowngradeToSIX();
+      [[maybe_unused]] const auto six_guard = lock_.LockX().DowngradeToSIX();
       RunInAnotherThread([this, lock_type] { return GetLock(lock_type); }, expect_success);
     }
+    t_.join();
+  }
+
+  /**
+   * @brief Try to get a lock while an S lock downgraded from another lock is held.
+   *
+   * @param lock_type A lock type to be acquired.
+   * @param from_lock_type A lock type to be downgraded (an SIX or X lock).
+   * @param expect_success true if the lock must be acquired without waiting.
+   */
+  void
+  VerifyLockWithDowngradedSLock(  //
+      const LockType lock_type,
+      const LockType from_lock_type,
+      const bool expect_success)
+    requires PessimisticallyLockable<Lock>
+  {
+    ASSERT_TRUE(from_lock_type == kSIXLock || from_lock_type == kXLock);
+    auto opt_guard = GetOptGuardIfExist();
+    {
+      [[maybe_unused]] const auto s_guard = (from_lock_type == kXLock)
+                                                ? lock_.LockX().DowngradeToS()
+                                                : lock_.LockSIX().DowngradeToS();
+      EXPECT_TRUE(s_guard);
+      RunInAnotherThread([this, lock_type] { return GetLock(lock_type); }, expect_success);
+    }
+    t_.join();
+
+    if constexpr (OptimisticallyLockable<Lock>) {
+      // X locks modify the version even if they are downgraded
+      EXPECT_EQ(opt_guard.VerifyVersion(), from_lock_type != kXLock && lock_type != kXLock);
+    }
+  }
+
+  /**
+   * @brief Try to downgrade an SIX lock to an S lock while another lock is held.
+   *
+   * @param with_lock_type A lock type held beforehand.
+   * @param expect_success true if the lock must be downgraded without waiting.
+   */
+  void
+  VerifyDowngradeToS(  //
+      const LockType with_lock_type,
+      const bool expect_success)
+    requires PessimisticallyLockable<Lock>
+  {
+    {
+      [[maybe_unused]] const auto guard = GetLock(with_lock_type);
+      RunInAnotherThread(
+          [six_guard = lock_.LockSIX()]() mutable { return six_guard.DowngradeToS(); },
+          expect_success);
+    }
+    t_.join();
+
+    // check the lock is released correctly
+    RunInAnotherThread([this] { return lock_.LockX(); }, kExpectSucceed);
     t_.join();
   }
 
@@ -286,9 +342,9 @@ class LockFixture : public ::testing::Test
       const bool expect_success)
     requires PessimisticallyLockable<Lock>
   {
-    auto&& opt_guard = GetOptGuardIfExist();
+    auto opt_guard = GetOptGuardIfExist();
     {
-      [[maybe_unused]] const auto& guard = GetLock(with_lock_type);
+      [[maybe_unused]] const auto guard = GetLock(with_lock_type);
       RunInAnotherThread([six_guard = lock_.LockSIX()]() mutable { return six_guard.UpgradeToX(); },
                          expect_success);
     }
@@ -307,15 +363,15 @@ class LockFixture : public ::testing::Test
   VerifyLockSWithMultiThread()
     requires PessimisticallyLockable<Lock>
   {
-    auto&& opt_guard = GetOptGuardIfExist();
+    auto opt_guard = GetOptGuardIfExist();
 
     // create threads to get/release a shared lock
     std::vector<std::thread> threads{};
     threads.reserve(kThreadNumForLockS);
     for (size_t i = 0; i < kThreadNumForLockS; ++i) {
-      threads.emplace_back([this]() { [[maybe_unused]] auto&& s_guard = lock_.LockS(); });
+      threads.emplace_back([this]() { [[maybe_unused]] const auto s_guard = lock_.LockS(); });
     }
-    for (auto&& t : threads) {
+    for (auto& t : threads) {
       t.join();
     }
 
@@ -336,18 +392,18 @@ class LockFixture : public ::testing::Test
   VerifyLockXWithMultiThread()
     requires PessimisticallyLockable<Lock>
   {
-    auto&& opt_guard = GetOptGuardIfExist();
+    auto opt_guard = GetOptGuardIfExist();
 
     std::vector<std::thread> threads{};
     threads.reserve(kThreadNum);
     {  // create a shared lock to prevent a counter from modifying
-      [[maybe_unused]] auto&& s_guard = lock_.LockS();
+      [[maybe_unused]] const auto s_guard = lock_.LockS();
 
       // create incrementor threads
       for (size_t i = 0; i < kThreadNum; ++i) {
         threads.emplace_back([this]() {
           for (size_t i = 0; i < kWriteNumPerThread; i++) {
-            [[maybe_unused]] auto&& x_guard = lock_.LockX();
+            [[maybe_unused]] const auto x_guard = lock_.LockX();
             ++counter_;
           }
         });
@@ -359,7 +415,7 @@ class LockFixture : public ::testing::Test
     }
 
     // release the shared lock, and then wait for the increment workers
-    for (auto&& t : threads) {
+    for (auto& t : threads) {
       t.join();
     }
 
@@ -368,7 +424,7 @@ class LockFixture : public ::testing::Test
     }
 
     // check the counter
-    [[maybe_unused]] auto&& s_guard = lock_.LockS();
+    [[maybe_unused]] const auto s_guard = lock_.LockS();
     EXPECT_EQ(counter_, kThreadNum * kWriteNumPerThread);
   }
 
@@ -386,18 +442,64 @@ class LockFixture : public ::testing::Test
     for (size_t i = 0; i < kThreadNum; ++i) {
       threads.emplace_back([this]() {
         for (size_t i = 0; i < kWriteNumPerThread; i++) {
-          auto&& six_guard = lock_.LockSIX();
+          auto six_guard = lock_.LockSIX();
           const auto val = counter_;  // SIX locks prevent other writers
-          [[maybe_unused]] auto&& x_guard = six_guard.UpgradeToX();
+          [[maybe_unused]] const auto x_guard = six_guard.UpgradeToX();
           counter_ = val + 1;
         }
       });
     }
-    for (auto&& t : threads) {
+    for (auto& t : threads) {
       t.join();
     }
 
     EXPECT_EQ(counter_, kThreadNum * kWriteNumPerThread);
+  }
+
+  /**
+   * @brief Verify that S locks downgraded from SIX/X locks prevent other
+   * writers from modifying a shared counter.
+   *
+   */
+  void
+  VerifyDowngradeToSWithMultiThread()
+    requires PessimisticallyLockable<Lock>
+  {
+    std::atomic_size_t inconsistent{0};
+
+    std::vector<std::thread> threads{};
+    threads.reserve(kThreadNum);
+    for (size_t i = 0; i < kThreadNum; ++i) {
+      threads.emplace_back([&]() {
+        for (size_t j = 0; j < kWriteNumPerThread; ++j) {
+          if (j % 2 == 0) {
+            auto x_guard = lock_.LockX();
+            const auto val = ++counter_;
+            [[maybe_unused]] const auto s_guard = x_guard.DowngradeToS();
+            if (counter_ != val) {
+              inconsistent.fetch_add(1, kRelaxed);
+            }
+          } else {
+            auto six_guard = lock_.LockSIX();
+            const auto val = counter_;
+            [[maybe_unused]] const auto s_guard = six_guard.DowngradeToS();
+            if (counter_ != val) {
+              inconsistent.fetch_add(1, kRelaxed);
+            }
+          }
+        }
+      });
+    }
+    for (auto& t : threads) {
+      t.join();
+    }
+
+    EXPECT_EQ(inconsistent.load(), 0);
+    EXPECT_EQ(counter_, kThreadNum * ((kWriteNumPerThread + 1) / 2));
+
+    // check the counter of shared locks is correctly managed
+    RunInAnotherThread([this] { return lock_.LockX(); }, kExpectSucceed);
+    t_.join();
   }
 
   /**
@@ -418,7 +520,7 @@ class LockFixture : public ::testing::Test
     for (size_t i = 0; i < kReaderNum; ++i) {
       readers.emplace_back([&] {
         while (running.load(kRelaxed)) {
-          [[maybe_unused]] auto&& s_guard = lock_.LockS();
+          [[maybe_unused]] const auto s_guard = lock_.LockS();
           if (first != second) {
             inconsistent.fetch_add(1, kRelaxed);
           }
@@ -430,17 +532,17 @@ class LockFixture : public ::testing::Test
     for (size_t i = 0; i < kThreadNum; ++i) {
       writers.emplace_back([&] {
         for (size_t j = 0; j < kWriteNumPerThread; ++j) {
-          [[maybe_unused]] auto&& x_guard = lock_.LockX();
+          [[maybe_unused]] const auto x_guard = lock_.LockX();
           ++first;
           ++second;
         }
       });
     }
-    for (auto&& t : writers) {
+    for (auto& t : writers) {
       t.join();
     }
     running = false;
-    for (auto&& t : readers) {
+    for (auto& t : readers) {
       t.join();
     }
 
@@ -476,7 +578,7 @@ class LockFixture : public ::testing::Test
       const uint32_t ver)
     requires OptimisticallyLockable<Lock>
   {
-    auto&& x_guard = lock_.LockX();
+    auto x_guard = lock_.LockX();
     x_guard.SetVersion(ver ^ kMaskedBit);
   }
 
@@ -518,9 +620,9 @@ class LockFixture : public ::testing::Test
       }
     };
 
-    auto&& opt_guard = lock_.GetVersion();
+    auto opt_guard = lock_.GetVersion();
     {
-      [[maybe_unused]] auto&& guard = GetLockForOptimisticTests(with_lock_type);
+      [[maybe_unused]] const auto guard = GetLockForOptimisticTests(with_lock_type);
       RunInAnotherThread([try_lock, opt_guard = std::move(
                                         opt_guard)]() mutable { try_lock(std::move(opt_guard)); },
                          expect_success);
@@ -544,7 +646,7 @@ class LockFixture : public ::testing::Test
     } else {
       using Guard = std::variant<std::monostate, XGuard>;
       if (lock_type == kXLock) {
-        auto&& guard = lock_.LockX();
+        auto guard = lock_.LockX();
         EXPECT_TRUE(guard);
         return Guard{std::move(guard)};
       }
@@ -569,8 +671,8 @@ class LockFixture : public ::testing::Test
   {
     std::atomic_bool verified{!expect_verified};
     {
-      auto&& opt_guard = lock_.GetVersion();
-      [[maybe_unused]] auto&& guard = GetLockForOptimisticTests(with_lock_type);
+      auto opt_guard = lock_.GetVersion();
+      [[maybe_unused]] const auto guard = GetLockForOptimisticTests(with_lock_type);
       RunInAnotherThread(
           [&verified, opt_guard = std::move(opt_guard)]() mutable {
             verified = opt_guard.VerifyVersion();
@@ -600,7 +702,7 @@ class LockFixture : public ::testing::Test
     for (size_t i = 0; i < kReaderNum; ++i) {
       readers.emplace_back([&] {
         while (running.load(kRelaxed)) {
-          auto&& opt_guard = lock_.GetVersion();
+          auto opt_guard = lock_.GetVersion();
           const auto lhs = first.load(kRelaxed);
           const auto rhs = second.load(kRelaxed);
           if (opt_guard.VerifyVersion() && lhs != rhs) {
@@ -614,18 +716,18 @@ class LockFixture : public ::testing::Test
     for (size_t i = 0; i < kWriterNum; ++i) {
       writers.emplace_back([&] {
         for (size_t j = 0; j < kWriteNumPerThread; ++j) {
-          [[maybe_unused]] auto&& x_guard = lock_.LockX();
+          [[maybe_unused]] const auto x_guard = lock_.LockX();
           const auto val = first.load(kRelaxed) + 1;
           first.store(val, kRelaxed);
           second.store(val, kRelaxed);
         }
       });
     }
-    for (auto&& t : writers) {
+    for (auto& t : writers) {
       t.join();
     }
     running = false;
-    for (auto&& t : readers) {
+    for (auto& t : readers) {
       t.join();
     }
 
@@ -656,13 +758,13 @@ class LockFixture : public ::testing::Test
     std::promise<bool> p{};
     auto f = p.get_future();
     std::thread{[lock, p = std::move(p)]() mutable {
-      auto&& opt_guard = lock->GetVersion();
+      auto opt_guard = lock->GetVersion();
       {  // change the version
-        [[maybe_unused]] auto&& x_guard = lock->LockX();
+        [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
       std::thread holder{[lock] {
-        [[maybe_unused]] auto&& six_guard = lock->LockSIX();
+        [[maybe_unused]] const auto six_guard = lock->LockSIX();
         std::this_thread::sleep_for(kWaitTimeMill);
       }};
       std::this_thread::sleep_for(kWaitTimeMill / 5);
@@ -677,7 +779,7 @@ class LockFixture : public ::testing::Test
         released = opt_guard.VerifyVersion();
       }
       {
-        [[maybe_unused]] auto&& x_guard = lock->LockX();
+        [[maybe_unused]] const auto x_guard = lock->LockX();
       }
       p.set_value(!verified && released);
     }}.detach();

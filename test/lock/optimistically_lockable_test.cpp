@@ -55,7 +55,7 @@ TYPED_TEST(  //
     LockXWithXLockNeedWait)
 {
   {
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
     this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   }
   this->t_.join();
@@ -67,7 +67,7 @@ TYPED_TEST(  //
 {
   const auto ver = this->lock_.GetVersion().GetVersion();
   {
-    auto&& x_guard = this->lock_.LockX();
+    const auto x_guard = this->lock_.LockX();
     EXPECT_EQ(x_guard.GetVersion(), ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver + 1);
@@ -79,7 +79,7 @@ TYPED_TEST(  //
 {
   const auto new_ver = this->lock_.GetVersion().GetVersion() + 10;
   {
-    auto&& x_guard = this->lock_.LockX();
+    auto x_guard = this->lock_.LockX();
     x_guard.SetVersion(new_ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
@@ -102,7 +102,7 @@ TYPED_TEST(  //
     GetVersionWithXLockNeedWait)
 {
   {
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
     this->RunInAnotherThread([this] { return this->lock_.GetVersion(); }, kExpectFail);
   }
   this->t_.join();
@@ -131,8 +131,8 @@ TYPED_TEST(  //
     OptimisticLockFixture,
     VerifyVersionWithMaskIgnoreMaskedBits)
 {
-  auto&& masked_guard = this->lock_.GetVersion();
-  auto&& unmasked_guard = this->lock_.GetVersion();
+  auto masked_guard = this->lock_.GetVersion();
+  auto unmasked_guard = this->lock_.GetVersion();
   this->FlipMaskedBit(masked_guard.GetVersion());
 
   EXPECT_TRUE(masked_guard.VerifyVersion(~kMaskedBit));
@@ -149,7 +149,7 @@ TYPED_TEST(  //
     ImmediateVerifyWithoutLocksSucceed)
 {
   if constexpr (ImmediatelyVerifiable<TypeParam>) {
-    auto&& opt_guard = this->lock_.GetVersion();
+    auto opt_guard = this->lock_.GetVersion();
     EXPECT_TRUE(opt_guard.ImmediateVerify());
   } else {
     GTEST_SKIP() << "ImmediateVerify is not implemented.";
@@ -162,8 +162,8 @@ TYPED_TEST(  //
     ImmediateVerifyWithXLockFail)
 {
   if constexpr (ImmediatelyVerifiable<TypeParam>) {
-    auto&& opt_guard = this->lock_.GetVersion();
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    auto opt_guard = this->lock_.GetVersion();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
     EXPECT_FALSE(opt_guard.ImmediateVerify());
   } else {
     GTEST_SKIP() << "ImmediateVerify is not implemented.";
@@ -175,8 +175,8 @@ TYPED_TEST(  //
     ImmediateVerifyWithMaskIgnoreMaskedBits)
 {
   if constexpr (ImmediatelyVerifiable<TypeParam>) {
-    auto&& masked_guard = this->lock_.GetVersion();
-    auto&& unmasked_guard = this->lock_.GetVersion();
+    auto masked_guard = this->lock_.GetVersion();
+    auto unmasked_guard = this->lock_.GetVersion();
     this->FlipMaskedBit(masked_guard.GetVersion());
 
     EXPECT_TRUE(masked_guard.ImmediateVerify(~kMaskedBit));
@@ -209,10 +209,10 @@ TYPED_TEST(  //
     OptimisticLockFixture,
     TryLockXWithoutVersionChangesModifyVersion)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   const auto ver = opt_guard.GetVersion();
   {
-    auto&& x_guard = opt_guard.TryLockX();
+    const auto x_guard = opt_guard.TryLockX();
     ASSERT_TRUE(x_guard);
     EXPECT_EQ(x_guard.GetVersion(), ver);
   }
@@ -224,9 +224,9 @@ TYPED_TEST(  //
     OptimisticLockFixture,
     TryLockXWithVersionChangesFail)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   {
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
   }
   const auto cur_ver = this->lock_.GetVersion().GetVersion();
 
@@ -239,7 +239,7 @@ TYPED_TEST(  //
     OptimisticLockFixture,
     TryLockXWithMaskIgnoreMaskedBits)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   this->FlipMaskedBit(opt_guard.GetVersion());
 
   EXPECT_TRUE(opt_guard.TryLockX(~kMaskedBit));

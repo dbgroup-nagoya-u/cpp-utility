@@ -7,7 +7,7 @@ endif()
 
 # project information
 project(cpp_utility
-  VERSION "0.21.0"
+  VERSION "0.21.1"
   DESCRIPTION "An open-source C++ utility library for research use."
   LANGUAGES "CXX"
 )
@@ -110,6 +110,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/mcs_lock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/optiql.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/omcs_lock.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/component/queue_node_holder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/random/zipf.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/id_manager.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/epoch_manager.cpp"

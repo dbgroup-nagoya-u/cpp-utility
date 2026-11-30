@@ -25,7 +25,9 @@
 #include <cstring>
 #include <limits>
 #include <random>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // external libraries
@@ -42,6 +44,53 @@ namespace dbgroup::index::test
  *############################################################################*/
 
 constexpr size_t kSize = 1E5;
+
+/// @brief The length of keys in bulkload entries (different from their sizes).
+constexpr size_t kEntryKeyLen = 5;
+
+/// @brief The length of payloads in bulkload entries (different from their sizes).
+constexpr size_t kEntryPayLen = 13;
+
+/*############################################################################*
+ * Bulkload entries
+ *############################################################################*/
+
+/// @brief A large payload to be parsed without copying.
+struct LargePayload {
+  std::byte data[4096];
+};
+
+using Pair = std::pair<uint64_t, LargePayload>;
+using Triple = std::tuple<uint64_t, LargePayload, uint32_t>;
+using Quad = std::tuple<uint64_t, LargePayload, uint32_t, size_t>;
+using VarPair = std::pair<const char*, uint64_t>;
+
+template <class Entry>
+concept CanParseEntry = requires { ParseEntry(std::declval<Entry>()); };
+
+template <class Entry>
+concept CanParseKey = requires { ParseKey(std::declval<Entry>()); };
+
+template <class Entry>
+concept CanParsePayload = requires { ParsePayload(std::declval<Entry>()); };
+
+// parsers return references to keys and payloads in entries
+static_assert(std::is_same_v<decltype(ParseEntry(std::declval<const Pair&>())),
+                             std::tuple<const uint64_t&, const LargePayload&, size_t, size_t>>);
+static_assert(std::is_same_v<decltype(ParseKey(std::declval<const Pair&>())),
+                             std::pair<const uint64_t&, size_t>>);
+static_assert(std::is_same_v<decltype(ParsePayload(std::declval<const Pair&>())),
+                             std::tuple<const LargePayload&, size_t>>);
+
+// parsers accept lvalue entries
+static_assert(CanParseEntry<Pair&> && CanParseEntry<const Pair&>);
+static_assert(CanParseKey<Pair&> && CanParseKey<const Pair&>);
+static_assert(CanParsePayload<Pair&> && CanParsePayload<const Pair&>);
+
+// parsers reject temporary entries to avoid dangling references
+static_assert(!CanParseEntry<Pair> && !CanParseEntry<const Pair>);
+static_assert(!CanParseKey<Pair> && !CanParseKey<const Pair>);
+static_assert(!CanParsePayload<Pair> && !CanParsePayload<const Pair>);
 
 /*############################################################################*
  * Fixture definitions
@@ -124,7 +173,7 @@ class BinaryConverterFixture : public ::testing::Test
   void
   VerifyRestore()
   {
-    for (const auto& v : values_) {
+    for (const auto v : values_) {
       const auto* const bin_data = ConvertToBinaryData(v);
       const auto restored = ConvertFromBinaryData<T>(bin_data);
       ASSERT_EQ(v, restored);
@@ -136,7 +185,7 @@ class BinaryConverterFixture : public ::testing::Test
   {
     alignas(sizeof(T)) uint8_t page[sizeof(T) * 2]{};
     for (size_t offset = 1; offset < sizeof(T); ++offset) {
-      for (const auto& v : values_) {
+      for (const auto v : values_) {
         std::memcpy(&page[offset], ConvertToBinaryData(v), sizeof(T));
         const auto restored = ConvertFromBinaryData<T>(&page[offset]);
         ASSERT_EQ(v, restored);
@@ -318,6 +367,87 @@ TEST(  //
 }
 
 /*----------------------------------------------------------------------------*
+ * Bulkload entries
+ *----------------------------------------------------------------------------*/
+
+TEST(  //
+    ParseEntryTest,
+    PairsAreParsedWithTypeSizes)
+{
+  const Pair entry{1, {}};
+
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  EXPECT_EQ(&key, &entry.first);
+  EXPECT_EQ(&payload, &entry.second);
+  EXPECT_EQ(key_len, sizeof(uint64_t));
+  EXPECT_EQ(pay_len, sizeof(LargePayload));
+
+  const auto [k_key, k_len] = ParseKey(entry);
+  EXPECT_EQ(&k_key, &entry.first);
+  EXPECT_EQ(k_len, sizeof(uint64_t));
+
+  const auto [p_payload, p_len] = ParsePayload(entry);
+  EXPECT_EQ(&p_payload, &entry.second);
+  EXPECT_EQ(p_len, sizeof(LargePayload));
+}
+
+TEST(  //
+    ParseEntryTest,
+    TriplesAreParsedWithGivenKeyLengths)
+{
+  const Triple entry{1, {}, kEntryKeyLen};
+
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  EXPECT_EQ(&key, &std::get<0>(entry));
+  EXPECT_EQ(&payload, &std::get<1>(entry));
+  EXPECT_EQ(key_len, kEntryKeyLen);
+  EXPECT_EQ(pay_len, sizeof(LargePayload));
+
+  const auto [k_key, k_len] = ParseKey(entry);
+  EXPECT_EQ(&k_key, &std::get<0>(entry));
+  EXPECT_EQ(k_len, kEntryKeyLen);
+
+  const auto [p_payload, p_len] = ParsePayload(entry);
+  EXPECT_EQ(&p_payload, &std::get<1>(entry));
+  EXPECT_EQ(p_len, sizeof(LargePayload));
+}
+
+TEST(  //
+    ParseEntryTest,
+    QuadruplesAreParsedWithGivenLengths)
+{
+  const Quad entry{1, {}, kEntryKeyLen, kEntryPayLen};
+
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  EXPECT_EQ(&key, &std::get<0>(entry));
+  EXPECT_EQ(&payload, &std::get<1>(entry));
+  EXPECT_EQ(key_len, kEntryKeyLen);
+  EXPECT_EQ(pay_len, kEntryPayLen);
+
+  const auto [k_key, k_len] = ParseKey(entry);
+  EXPECT_EQ(&k_key, &std::get<0>(entry));
+  EXPECT_EQ(k_len, kEntryKeyLen);
+
+  const auto [p_payload, p_len] = ParsePayload(entry);
+  EXPECT_EQ(&p_payload, &std::get<1>(entry));
+  EXPECT_EQ(p_len, kEntryPayLen);
+}
+
+TEST(  //
+    ParseEntryTest,
+    PointerKeysAreReferredWithoutDereferencing)
+{
+  const char str[] = "abc";
+  const VarPair entry{str, 1};
+
+  // the returned key refers to the pointer in the entry, not the string
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  EXPECT_EQ(&key, &entry.first);
+  EXPECT_EQ(key, str);
+  EXPECT_EQ(&ParseKey(entry).first, &entry.first);
+}
+
+/*----------------------------------------------------------------------------*
  * Byte swapping
  *----------------------------------------------------------------------------*/
 
@@ -340,10 +470,10 @@ TEST(  //
 {
   lock::OptimisticLock lock{};
   {
-    auto&& grd = lock.LockX();
+    auto grd = lock.LockX();
     VerIncrement<kInsDelMask>(grd);
   }
-  auto&& grd = lock.GetVersion();
+  const auto grd = lock.GetVersion();
   EXPECT_EQ(grd.GetVersion() + kInsDelMask, 0);
 }
 

@@ -38,16 +38,86 @@ class PessimisticLock
 {
  public:
   /*##########################################################################*
-   * Public types
+   * Public type declarations
    *##########################################################################*/
 
-  // forward declarations
-  class XGuard;
-
   /**
-   * @brief A class for representing a guard instance for shared locks.
+   * @brief A scoped guard for shared locks.
    *
    */
+  class SGuard;
+
+  /**
+   * @brief A scoped guard for shared-with-intent-exclusive locks.
+   *
+   */
+  class SIXGuard;
+
+  /**
+   * @brief A scoped guard for exclusive locks.
+   *
+   */
+  class XGuard;
+
+  /*##########################################################################*
+   * Public constructors and assignment operators
+   *##########################################################################*/
+
+  constexpr PessimisticLock() noexcept = default;
+
+  PessimisticLock(const PessimisticLock&) = delete;
+  PessimisticLock(PessimisticLock&&) = delete;
+
+  auto operator=(const PessimisticLock&) -> PessimisticLock& = delete;
+  auto operator=(PessimisticLock&&) -> PessimisticLock& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  ~PessimisticLock() = default;
+
+  /*##########################################################################*
+   * Public APIs
+   *##########################################################################*/
+
+  /**
+   * @brief Get a shared lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockS() noexcept  //
+      -> SGuard;
+
+  /**
+   * @brief Get a shared-with-intent-exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockSIX() noexcept  //
+      -> SIXGuard;
+
+  /**
+   * @brief Get an exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto LockX() noexcept  //
+      -> XGuard;
+
+  /*##########################################################################*
+   * Public type definitions
+   *##########################################################################*/
+
   class SGuard
   {
    public:
@@ -126,10 +196,6 @@ class PessimisticLock
     PessimisticLock* dest_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class SIXGuard
   {
    public:
@@ -208,7 +274,7 @@ class PessimisticLock
      */
     [[nodiscard]]
     auto
-    UpgradeToX()  //
+    UpgradeToX() noexcept  //
         -> XGuard
     {
       if (!dest_) [[unlikely]] {
@@ -224,6 +290,28 @@ class PessimisticLock
       return XGuard{std::exchange(dest_, nullptr)};
     }
 
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto
+    DowngradeToS() noexcept  //
+        -> SGuard
+    {
+      if (!dest_) [[unlikely]] {
+        return SGuard{};
+      }
+
+      // SIX locks do not modify data, so this does not need to publish anything
+      [[maybe_unused]] const auto ret = dest_->LockWord().fetch_sub(kSIXLock - kSLock, kRelaxed);
+      assert((ret & kXMask) == kSIXLock);
+      return SGuard{std::exchange(dest_, nullptr)};
+    }
+
    private:
     /*########################################################################*
      * Internal member variables
@@ -233,10 +321,6 @@ class PessimisticLock
     PessimisticLock* dest_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for exclusive locks.
-   *
-   */
   class XGuard
   {
    public:
@@ -327,6 +411,28 @@ class PessimisticLock
       return SIXGuard{std::exchange(dest_, nullptr)};
     }
 
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto
+    DowngradeToS() noexcept  //
+        -> SGuard
+    {
+      if (!dest_) [[unlikely]] {
+        return SGuard{};
+      }
+
+      // X locks have waited for all the shared lock holders to release their locks
+      [[maybe_unused]] const auto ret = dest_->LockWord().fetch_sub(kXLock - kSLock, kRelease);
+      assert(ret == kXLock);
+      return SGuard{std::exchange(dest_, nullptr)};
+    }
+
    private:
     /*########################################################################*
      * Internal member variables
@@ -335,61 +441,6 @@ class PessimisticLock
     /// @brief The address of a target lock.
     PessimisticLock* dest_{};
   };
-
-  /*##########################################################################*
-   * Public constructors and assignment operators
-   *##########################################################################*/
-
-  constexpr PessimisticLock() noexcept = default;
-
-  PessimisticLock(const PessimisticLock&) = delete;
-  PessimisticLock(PessimisticLock&&) = delete;
-
-  auto operator=(const PessimisticLock&) -> PessimisticLock& = delete;
-  auto operator=(PessimisticLock&&) -> PessimisticLock& = delete;
-
-  /*##########################################################################*
-   * Public destructors
-   *##########################################################################*/
-
-  ~PessimisticLock() = default;
-
-  /*##########################################################################*
-   * Public APIs
-   *##########################################################################*/
-
-  /**
-   * @brief Get a shared lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockS()  //
-      -> SGuard;
-
-  /**
-   * @brief Get a shared-with-intent-exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockSIX()  //
-      -> SIXGuard;
-
-  /**
-   * @brief Get an exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockX()  //
-      -> XGuard;
 
  private:
   /*##########################################################################*

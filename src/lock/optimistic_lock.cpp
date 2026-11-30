@@ -34,12 +34,12 @@ namespace dbgroup::lock
  *############################################################################*/
 
 auto
-OptimisticLock::LockS()  //
+OptimisticLock::LockS() noexcept  //
     -> SGuard
 {
   uint64_t cur{};
   SpinWithYield(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
         *cur = lock.load(kRelaxed);
         return (*cur & kXLock) == kNoLocks
                && lock.compare_exchange_weak(*cur, *cur + kSLock, kAcquire, kRelaxed);
@@ -49,12 +49,12 @@ OptimisticLock::LockS()  //
 }
 
 auto
-OptimisticLock::LockSIX()  //
+OptimisticLock::LockSIX() noexcept  //
     -> SIXGuard
 {
   uint64_t cur{};
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
         *cur = lock.load(kRelaxed);
         return (*cur & kXMask) == kNoLocks
                && lock.compare_exchange_weak(*cur, *cur | kSIXLock, kAcquire, kRelaxed);
@@ -64,12 +64,12 @@ OptimisticLock::LockSIX()  //
 }
 
 auto
-OptimisticLock::LockX()  //
+OptimisticLock::LockX() noexcept  //
     -> XGuard
 {
   uint64_t cur{};
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
         *cur = lock.load(kRelaxed);
         return (*cur & kXMask) == kNoLocks
                && lock.compare_exchange_weak(*cur, *cur | kXLock, kAcquire, kRelaxed);
@@ -93,7 +93,7 @@ OptimisticLock::OptGuard::FallBackToSLock() noexcept
 {
   uint64_t cur;
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur, bool* has_lock) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint64_t* cur, bool* has_lock) noexcept -> bool {
         *cur = lock.load(kAcquire);
         while ((*cur & kXLock) == kNoLocks) {
           if (*cur & kSMask) return true;  // another thread has fallen back
@@ -109,7 +109,7 @@ OptimisticLock::OptGuard::FallBackToSLock() noexcept
 
 auto
 OptimisticLock::OptGuard::TryLockS(  //
-    const uint32_t mask)             //
+    const uint32_t mask) noexcept    //
     -> SGuard
 {
   if (has_lock_) [[unlikely]] {
@@ -119,7 +119,8 @@ OptimisticLock::OptGuard::TryLockS(  //
 
   uint32_t cur_ver;
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected, uint32_t mask) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected,
+         uint32_t mask) noexcept -> bool {
         std::atomic_thread_fence(kAcquire);
         auto cur = lock.load(kAcquire);
         *ver = static_cast<uint32_t>(cur);
@@ -138,7 +139,7 @@ OptimisticLock::OptGuard::TryLockS(  //
 
 auto
 OptimisticLock::OptGuard::TryLockSIX(  //
-    const uint32_t mask)               //
+    const uint32_t mask) noexcept      //
     -> SIXGuard
 {
   if (has_lock_) [[unlikely]] {
@@ -148,7 +149,8 @@ OptimisticLock::OptGuard::TryLockSIX(  //
 
   uint32_t cur_ver;
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected, uint32_t mask) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected,
+         uint32_t mask) noexcept -> bool {
         auto cur = lock.load(kAcquire);
         *ver = static_cast<uint32_t>(cur);
         return ((*ver ^ expected) & mask)
@@ -166,7 +168,7 @@ OptimisticLock::OptGuard::TryLockSIX(  //
 
 auto
 OptimisticLock::OptGuard::TryLockX(  //
-    const uint32_t mask)             //
+    const uint32_t mask) noexcept    //
     -> XGuard
 {
   if (has_lock_) [[unlikely]] {
@@ -177,7 +179,7 @@ OptimisticLock::OptGuard::TryLockX(  //
   uint64_t cur{};
   SpinWithBackoff(
       [](std::atomic_ref<uint64_t> lock, uint64_t* cur,  //
-         const uint32_t expected, const uint32_t mask) -> bool {
+         const uint32_t expected, const uint32_t mask) noexcept -> bool {
         std::atomic_thread_fence(kAcquire);
         *cur = lock.load(kAcquire);
         return ((static_cast<uint32_t>(*cur) ^ expected) & mask)

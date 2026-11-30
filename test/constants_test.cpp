@@ -50,7 +50,7 @@ TEST(  //
     // the alignment can be used for aligned allocation
     const auto alloc_size = size == 0 ? 1 : size;
     auto* const ptr = ::operator new(alloc_size, GetAlignValOnVirtualPages(size));
-    EXPECT_EQ(std::bit_cast<uintptr_t>(ptr) % align, 0) << "size=" << size;
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % align, 0) << "size=" << size;
     ::operator delete(ptr, GetAlignValOnVirtualPages(size));
   }
 }

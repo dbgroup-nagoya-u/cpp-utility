@@ -80,6 +80,7 @@ auto
 IDManager::GetHeartBeat()  //
     -> std::weak_ptr<size_t>
 {
+  static_cast<void>(GetThreadID());  // assign an ID if needed
   return GetHeartBeater().GetHeartBeat();
 }
 
@@ -87,9 +88,17 @@ IDManager::GetHeartBeat()  //
  * Internal APIs
  *############################################################################*/
 
-void
-IDManager::AssignID(  //
-    HeartBeater& hb)
+auto
+IDManager::GetHeartBeater()  //
+    -> HeartBeater&
+{
+  thread_local HeartBeater hb{};
+  return hb;
+}
+
+auto
+IDManager::AssignID()  //
+    -> size_t
 {
   const auto n = GetMaxThreadNum();
   const auto retry_limit = 2 * n;
@@ -106,7 +115,9 @@ IDManager::AssignID(  //
       id = 0;
     }
   } while (_id_vec[id].load(kRelaxed) || _id_vec[id].exchange(true, kAcquire));
-  hb.SetID(id);
+  GetHeartBeater().SetID(id);
+  tls_id_ = id;
+  return id;
 }
 
 /*############################################################################*
@@ -119,6 +130,7 @@ IDManager::HeartBeater::~HeartBeater()
 
   // stop the heart beat before releasing the ID for other threads
   const auto id = *id_;
+  tls_id_ = kNoID;  // later calls in this thread (e.g., in destructors) reassign an ID
   id_.reset();
   _id_vec[id].store(false, kRelease);
 }

@@ -64,24 +64,28 @@ concept VersionedGuard = GuardClass<T> && requires(T& x) {
  * locks.
  *
  * @tparam T A target class.
+ * @tparam SGuard A corresponding shared guard class.
  * @tparam XGuard A corresponding exclusive guard class.
  */
-template <class T, class XGuard>
+template <class T, class SGuard, class XGuard>
 concept PessimisticSIXGuard = GuardClass<T> && requires(T& x) {
   // public APIs
-  { x.UpgradeToX() } -> std::convertible_to<XGuard>;
+  { x.UpgradeToX() } noexcept -> std::convertible_to<XGuard>;
+  { x.DowngradeToS() } noexcept -> std::convertible_to<SGuard>;
 };
 
 /**
  * @brief A concept for representing guard classes of exclusive locks.
  *
  * @tparam T A target class.
+ * @tparam SGuard A corresponding shared guard class.
  * @tparam SIXGuard A corresponding shared-with-intent-exclusive guard class.
  */
-template <class T, class SIXGuard>
+template <class T, class SGuard, class SIXGuard>
 concept PessimisticXGuard = GuardClass<T> && requires(T& x) {
   // public APIs
-  { x.DowngradeToSIX() } -> std::convertible_to<SIXGuard>;
+  { x.DowngradeToSIX() } noexcept -> std::convertible_to<SIXGuard>;
+  { x.DowngradeToS() } noexcept -> std::convertible_to<SGuard>;
 };
 
 /**
@@ -115,7 +119,7 @@ concept OptimisticReadGuard = requires(T& x, uint32_t mask, size_t max_retry) {
   } || requires {
     { x.VerifyVersion(mask, max_retry) } noexcept -> std::convertible_to<bool>;
   };
-  { x.TryLockX(mask) } -> std::convertible_to<XGuard>;
+  { x.TryLockX(mask) } noexcept -> std::convertible_to<XGuard>;
 };
 
 /**
@@ -130,8 +134,8 @@ concept OptimisticReadGuard = requires(T& x, uint32_t mask, size_t max_retry) {
 template <class T, class SGuard, class SIXGuard, class XGuard>
 concept HybridReadGuard = OptimisticReadGuard<T, XGuard> && requires(T& x, uint32_t mask) {
   // public APIs
-  { x.TryLockS(mask) } -> std::convertible_to<SGuard>;
-  { x.TryLockSIX(mask) } -> std::convertible_to<SIXGuard>;
+  { x.TryLockS(mask) } noexcept -> std::convertible_to<SGuard>;
+  { x.TryLockSIX(mask) } noexcept -> std::convertible_to<SIXGuard>;
 };
 
 /**
@@ -143,8 +147,8 @@ template <class T>
 concept PessimisticallyLockable = requires(T& x) {
   // public types
   requires GuardClass<typename T::SGuard>;
-  requires PessimisticSIXGuard<typename T::SIXGuard, typename T::XGuard>;
-  requires PessimisticXGuard<typename T::XGuard, typename T::SIXGuard>;
+  requires PessimisticSIXGuard<typename T::SIXGuard, typename T::SGuard, typename T::XGuard>;
+  requires PessimisticXGuard<typename T::XGuard, typename T::SGuard, typename T::SIXGuard>;
 
   // public APIs
   { x.LockS() } -> std::convertible_to<typename T::SGuard>;
@@ -220,7 +224,7 @@ template <class Func, class... Args>
 void
 SpinWithBackoff(  //
     Func proc,
-    Args... args)
+    Args... args) noexcept(noexcept(proc(args...)))
 {
   while (true) {
     for (size_t i = 0; true; ++i) {
@@ -244,7 +248,7 @@ template <class Func, class... Args>
 void
 SpinWithYield(  //
     Func proc,
-    Args... args)
+    Args... args) noexcept(noexcept(proc(args...)))
 {
   while (true) {
     for (size_t i = 0; true; ++i) {

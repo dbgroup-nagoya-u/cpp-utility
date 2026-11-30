@@ -33,11 +33,11 @@ namespace dbgroup::lock
  *############################################################################*/
 
 auto
-PessimisticLock::LockS()  //
+PessimisticLock::LockS() noexcept  //
     -> SGuard
 {
   SpinWithYield(
-      [](std::atomic_ref<uint64_t> lock) -> bool {
+      [](std::atomic_ref<uint64_t> lock) noexcept -> bool {
         auto cur = lock.load(kRelaxed);
         return (cur & kXLock) == kNoLocks
                && lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed);
@@ -47,11 +47,11 @@ PessimisticLock::LockS()  //
 }
 
 auto
-PessimisticLock::LockSIX()  //
+PessimisticLock::LockSIX() noexcept  //
     -> SIXGuard
 {
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock) -> bool {
+      [](std::atomic_ref<uint64_t> lock) noexcept -> bool {
         while (true) {
           auto cur = lock.load(kRelaxed);
           if (cur & kXMask) return false;
@@ -64,12 +64,12 @@ PessimisticLock::LockSIX()  //
 }
 
 auto
-PessimisticLock::LockX()  //
+PessimisticLock::LockX() noexcept  //
     -> XGuard
 {
   uint64_t cur{};
   SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) -> bool {
+      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
         *cur = lock.load(kRelaxed);
         return (*cur & kXMask) == kNoLocks
                && lock.compare_exchange_weak(*cur, *cur | kXLock, kAcquire, kRelaxed);

@@ -124,7 +124,7 @@ template <class Comp, class T>
 constexpr auto
 IsEqual(  //
     const T& lhs,
-    const T& rhs)  //
+    const T& rhs) noexcept(noexcept(Comp{}(lhs, rhs)))  //
     -> bool
 {
   return !Comp{}(lhs, rhs) && !Comp{}(rhs, lhs);
@@ -153,16 +153,21 @@ GetSrcAddr(                 //
  *
  * @tparam Entry std::pair or std::tuple for storing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target key.
- * @retval 2nd: A target payload.
+ * @retval 1st: A reference to a target key in the entry.
+ * @retval 2nd: A reference to a target payload in the entry.
  * @retval 3rd: The length of a target key.
  * @retval 4th: The length of a target payload.
+ * @note The returned references are valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParseEntry(                       //
     const Entry& entry) noexcept  //
-    -> std::tuple<std::tuple_element_t<0, Entry>, std::tuple_element_t<1, Entry>, size_t, size_t>
+    -> std::tuple<const std::tuple_element_t<0, Entry>&,
+                  const std::tuple_element_t<1, Entry>&,
+                  size_t,
+                  size_t>
 {
   using Key = std::tuple_element_t<0, Entry>;
   using Payload = std::tuple_element_t<1, Entry>;
@@ -171,7 +176,8 @@ ParseEntry(                       //
   static_assert(2 <= kTupleSize && kTupleSize <= 4);
 
   if constexpr (kTupleSize == 4) {
-    return entry;
+    const auto& [key, payload, key_len, pay_len] = entry;
+    return {key, payload, key_len, pay_len};
   } else if constexpr (kTupleSize == 3) {
     const auto& [key, payload, key_len] = entry;
     return {key, payload, key_len, sizeof(Payload)};
@@ -181,19 +187,24 @@ ParseEntry(                       //
   }
 }
 
+template <class Entry>
+void ParseEntry(const Entry&&) = delete;  // avoid dangling references
+
 /**
  * @brief Parse and extract a key from an entry for bulkload.
  *
  * @tparam Entry std::pair or std::tuple for containing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target key.
+ * @retval 1st: A reference to a target key in the entry.
  * @retval 2nd: The length of a target key.
+ * @note The returned reference is valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParseKey(                         //
     const Entry& entry) noexcept  //
-    -> std::pair<std::tuple_element_t<0, Entry>, size_t>
+    -> std::pair<const std::tuple_element_t<0, Entry>&, size_t>
 {
   using Key = std::tuple_element_t<0, Entry>;
 
@@ -212,19 +223,24 @@ ParseKey(                         //
   }
 }
 
+template <class Entry>
+void ParseKey(const Entry&&) = delete;  // avoid dangling references
+
 /**
  * @brief Parse and extract a payload from an entry for bulkload.
  *
  * @tparam Entry std::pair or std::tuple for storing entries.
  * @param entry A bulkload entry.
- * @retval 1st: A target payload.
+ * @retval 1st: A reference to a target payload in the entry.
  * @retval 2nd: The length of a target payload.
+ * @note The returned reference is valid while the given entry is alive, so
+ * this function cannot be called with temporary entries.
  */
 template <class Entry>
 constexpr auto
 ParsePayload(                     //
     const Entry& entry) noexcept  //
-    -> std::tuple<std::tuple_element_t<1, Entry>, size_t>
+    -> std::tuple<const std::tuple_element_t<1, Entry>&, size_t>
 {
   using Payload = std::tuple_element_t<1, Entry>;
 
@@ -242,6 +258,9 @@ ParsePayload(                     //
     return {payload, sizeof(Payload)};
   }
 }
+
+template <class Entry>
+void ParsePayload(const Entry&&) = delete;  // avoid dangling references
 
 /**
  * @brief Increment a version value using a given bitmask.
@@ -293,8 +312,8 @@ VerNE(  //
  */
 template <class UInt>
 auto
-ByteSwap(    //
-    UInt v)  //
+ByteSwap(             //
+    UInt v) noexcept  //
     -> UInt
 {
   static_assert(                                             //
@@ -370,8 +389,8 @@ IsConvertibleInteger() noexcept  //
  */
 template <class T, class Binary = uint8_t>
 auto
-ConvertToBinaryData(  //
-    const T& src)     //
+ConvertToBinaryData(        //
+    const T& src) noexcept  //
     -> const Binary*
 {
   // NOLINTNEXTLINE(misc-const-correctness): written in integer/floating-point branches
@@ -388,7 +407,7 @@ ConvertToBinaryData(  //
     }
     const auto swapped = ByteSwap(v);
     std::memcpy(&buf, &swapped, sizeof(T));
-    return std::bit_cast<const Binary*>(&buf);
+    return reinterpret_cast<const Binary*>(&buf);
   } else if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
     /*------------------------*
      * Floating point numbers
@@ -402,17 +421,17 @@ ConvertToBinaryData(  //
     }
     const auto swapped = ByteSwap(v);
     std::memcpy(&buf, &swapped, sizeof(T));
-    return std::bit_cast<const Binary*>(&buf);
+    return reinterpret_cast<const Binary*>(&buf);
   } else if constexpr (std::is_pointer_v<T>) {
     /*------------------------*
      * Pointers
      *------------------------*/
-    return std::bit_cast<const Binary*>(src);
+    return reinterpret_cast<const Binary*>(src);
   } else {
     /*------------------------*
      * Others (including arrays)
      *------------------------*/
-    return std::bit_cast<const Binary*>(&src);
+    return reinterpret_cast<const Binary*>(&src);
   }
 }
 
@@ -428,8 +447,8 @@ ConvertToBinaryData(  //
  */
 template <class T, class Binary = uint8_t>
 auto
-ConvertFromBinaryData(        //
-    const Binary* const src)  //
+ConvertFromBinaryData(                 //
+    const Binary* const src) noexcept  //
     -> T
 {
   if constexpr (IsConvertibleInteger<T>()) {
@@ -478,6 +497,11 @@ ConvertFromBinaryData(        //
 template <class T>
 using WOPtr = std::conditional_t<IsVarLenData<T>(), std::remove_pointer_t<T>, T>;
 
+/// @brief A data class for reading data (a pointer to read-only data for
+/// variable-length data).
+template <class T>
+using ReadOnly = std::conditional_t<IsVarLenData<T>(), const WOPtr<T>*, T>;
+
 /**
  * @brief A function for merging a payload with a given payload or delta.
  *
@@ -499,6 +523,18 @@ using Merger = size_t (*)(const WOPtr<Payload>* old_pay,
                           WOPtr<Payload>* out_pay);
 
 /**
+ * @brief A function for checking whether a payload satisfies a condition.
+ *
+ * The arguments are a payload and its length. The payload is aligned for the
+ * payload class. Since this function may be called multiple times due to
+ * retries, it must not have side effects.
+ *
+ * @tparam Payload A payload class.
+ */
+template <class Payload>
+using Predicate = bool (*)(const WOPtr<Payload>* pay, size_t pay_len);
+
+/**
  * @brief A buffer for receiving payloads from indexes.
  *
  * @tparam Payload A payload class.
@@ -513,19 +549,18 @@ struct PayloadBuf {  // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-memb
 
   /**
    * @return A stored payload.
-   * @note For variable-length payloads, this function returns the pointer to
-   * this buffer.
+   * @note For variable-length payloads, this function returns the read-only
+   * pointer to this buffer.
    */
   [[nodiscard]]
-  constexpr auto
+  auto
   Get() const noexcept  //
-      -> Payload
+      -> ReadOnly<Payload>
   {
-    auto* const addr = std::bit_cast<void*>(&data[0]);
     if constexpr (IsVarLenData<Payload>()) {
-      return std::bit_cast<Payload>(addr);
+      return reinterpret_cast<ReadOnly<Payload>>(&data[0]);
     } else {
-      return *std::bit_cast<Payload*>(addr);
+      return *reinterpret_cast<const Payload*>(&data[0]);
     }
   }
 

@@ -183,9 +183,77 @@ TYPED_TEST(  //
     UpgradeToXWithDowngradedSIXLockHoldXLock)
 {
   {
-    auto&& x_guard = this->lock_.LockX().DowngradeToSIX().UpgradeToX();
+    const auto x_guard = this->lock_.LockX().DowngradeToSIX().UpgradeToX();
     ASSERT_TRUE(x_guard);
     this->RunInAnotherThread([this] { return this->lock_.LockS(); }, kExpectFail);
+  }
+  this->t_.join();
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockSWithSLockDowngradedFromSIXSucceed)
+{
+  this->VerifyLockWithDowngradedSLock(kSLock, kSIXLock, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockSIXWithSLockDowngradedFromSIXSucceed)
+{
+  this->VerifyLockWithDowngradedSLock(kSIXLock, kSIXLock, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockXWithSLockDowngradedFromSIXNeedWait)
+{
+  this->VerifyLockWithDowngradedSLock(kXLock, kSIXLock, kExpectFail);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockSWithSLockDowngradedFromXSucceed)
+{
+  this->VerifyLockWithDowngradedSLock(kSLock, kXLock, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockSIXWithSLockDowngradedFromXSucceed)
+{
+  this->VerifyLockWithDowngradedSLock(kSIXLock, kXLock, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockXWithSLockDowngradedFromXNeedWait)
+{
+  this->VerifyLockWithDowngradedSLock(kXLock, kXLock, kExpectFail);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    DowngradeToSWithoutLocksSucceed)
+{
+  this->VerifyDowngradeToS(kFree, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    DowngradeToSWithSLockSucceed)
+{
+  this->VerifyDowngradeToS(kSLock, kExpectSucceed);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    DowngradeToSWithDowngradedSIXLockHoldSLock)
+{
+  {
+    const auto s_guard = this->lock_.LockX().DowngradeToSIX().DowngradeToS();
+    ASSERT_TRUE(s_guard);
+    this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   }
   this->t_.join();
 }
@@ -214,10 +282,28 @@ TYPED_TEST(  //
 
 TYPED_TEST(  //
     PessimisticLockFixture,
+    DowngradeSIXToSWithEmptyGuardReturnEmptyGuard)
+{
+  typename TypeParam::SIXGuard six_guard{};
+  EXPECT_FALSE(six_guard);
+  EXPECT_FALSE(six_guard.DowngradeToS());
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    DowngradeXToSWithEmptyGuardReturnEmptyGuard)
+{
+  typename TypeParam::XGuard x_guard{};
+  EXPECT_FALSE(x_guard);
+  EXPECT_FALSE(x_guard.DowngradeToS());
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
     MoveConstructionWithXLockTransferOwnership)
 {
   {
-    auto&& src = this->lock_.LockX();
+    auto src = this->lock_.LockX();
     auto dst = std::move(src);
     EXPECT_FALSE(src);  // NOLINT(bugprone-use-after-move,hicpp-invalid-access-moved)
     EXPECT_TRUE(dst);
@@ -230,7 +316,7 @@ TYPED_TEST(  //
     PessimisticLockFixture,
     MoveAssignmentWithXLockReleaseOldLock)
 {
-  auto&& x_guard = this->lock_.LockX();
+  auto x_guard = this->lock_.LockX();
   this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   x_guard = typename TypeParam::XGuard{};  // release the held lock
   this->t_.join();
@@ -241,7 +327,7 @@ TYPED_TEST(  //
     PessimisticLockFixture,
     MoveAssignmentWithSLockReleaseOldLock)
 {
-  auto&& s_guard = this->lock_.LockS();
+  auto s_guard = this->lock_.LockS();
   this->RunInAnotherThread([this] { return this->lock_.LockX(); }, kExpectFail);
   s_guard = typename TypeParam::SGuard{};  // release the held lock
   this->t_.join();
@@ -271,6 +357,13 @@ TYPED_TEST(  //
     UpgradeToXWithMultiThreadKeepConsistentCounter)
 {
   this->VerifyUpgradeToXWithMultiThread();
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    DowngradeToSWithMultiThreadKeepConsistentCounter)
+{
+  this->VerifyDowngradeToSWithMultiThread();
 }
 
 TYPED_TEST(  //

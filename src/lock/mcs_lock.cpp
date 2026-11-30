@@ -19,10 +19,8 @@
 
 // C++ standard libraries
 #include <atomic>
-#include <bit>
 #include <cassert>
 #include <cstdint>
-#include <thread>
 #include <utility>
 
 // local sources
@@ -37,29 +35,130 @@ namespace
  * Local constants
  *############################################################################*/
 
-/// @brief The `uintptr_t` of nullptr.
-constexpr uint64_t kNull = 0;
+/// @brief A tag for indicating no queue node is cached after registration.
+constexpr uintptr_t kEmptyTag = 1;
 
-/// @brief A lock state representing no locks.
-constexpr uint64_t kNoLocks = 0b000;
+/// @brief A tag for indicating the deleter of the current thread has run.
+constexpr uintptr_t kReleasedTag = 2;
 
-/// @brief A lock state representing a shared lock.
-constexpr uint64_t kSLock = 1UL << 47UL;
+/*############################################################################*
+ * Static variables
+ *############################################################################*/
 
-/// @brief A lock state representing an exclusive lock.
-constexpr uint64_t kXLock = 1UL << 63UL;
+/**
+ * @brief A thread local queue node cache.
+ *
+ * This variable is trivially destructible so that accessing it does not
+ * require guard checks. Its value is one of the following:
+ * - `nullptr`: no deleter has been registered (the initial state),
+ * - `kEmptyTag`: no queue node is cached,
+ * - `kReleasedTag`: the deleter has run at thread exit, or
+ * - otherwise: the cached queue node.
+ */
+thread_local MCSLock* _tls{};  // NOLINT
 
-/// @brief A bit mask for extracting a node pointer.
-constexpr uint64_t kPtrMask = kSLock - 1UL;
+/*############################################################################*
+ * Local classes
+ *############################################################################*/
 
-/// @brief A bit mask for extracting a lock state.
-constexpr uint64_t kLockMask = ~kPtrMask;
+/**
+ * @brief A class for deleting the cached queue node at thread exit.
+ *
+ */
+class QNodeDeleter
+{
+ public:
+  /*##########################################################################*
+   * Public constructors and assignment operators
+   *##########################################################################*/
 
-/// @brief A bit mask for extracting a sharedlock state.
-constexpr uint64_t kSMask = kLockMask ^ kXLock;
+  constexpr QNodeDeleter() noexcept = default;
 
-/// @brief A thread local queue node container.
-thread_local std::unique_ptr<MCSLock> _tls{};  // NOLINT
+  // forbid any copying/moving
+  QNodeDeleter(const QNodeDeleter&) = delete;
+  QNodeDeleter(QNodeDeleter&&) = delete;
+  auto operator=(const QNodeDeleter&) -> QNodeDeleter& = delete;
+  auto operator=(QNodeDeleter&&) -> QNodeDeleter& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  /**
+   * @brief Invalidate the cache and delete the cached queue node.
+   *
+   * After this destructor, lock operations in later thread-local destructors
+   * allocate and delete queue nodes directly.
+   */
+  ~QNodeDeleter()
+  {
+    if (reinterpret_cast<uintptr_t>(_tls) > kReleasedTag) {
+      delete _tls;
+    }
+    _tls = reinterpret_cast<MCSLock*>(kReleasedTag);
+  }
+};
+
+/*############################################################################*
+ * Local utilities
+ *############################################################################*/
+
+/**
+ * @return A cached queue node if exist or a new one otherwise.
+ */
+auto
+PopQNode()  //
+    -> MCSLock*
+{
+  auto* const qnode = _tls;
+  if (reinterpret_cast<uintptr_t>(qnode) > kReleasedTag) {
+    _tls = reinterpret_cast<MCSLock*>(kEmptyTag);
+    return qnode;
+  }
+  return new MCSLock{};
+}
+
+/**
+ * @brief Cache or delete a queue node when the cache is not empty.
+ *
+ * When this thread caches a queue node for the first time, this function
+ * registers a deleter. Note that a thread may cache queue nodes allocated by
+ * other threads (e.g., when shared lock holders take over a queue node).
+ *
+ * @param qnode A queue node to be cached or deleted.
+ */
+[[gnu::noinline]]
+void
+PushQNodeSlow(  //
+    MCSLock* const qnode) noexcept
+{
+  const auto cur = reinterpret_cast<uintptr_t>(_tls);
+  if (cur == 0) {
+    thread_local const QNodeDeleter deleter{};
+    _tls = qnode;
+  } else if (cur == kReleasedTag) {
+    delete qnode;  // this thread is exiting
+  } else {
+    delete _tls;  // replace the cached node as `std::unique_ptr::reset` did
+    _tls = qnode;
+  }
+}
+
+/**
+ * @brief Cache a queue node for reusing in the future.
+ *
+ * @param qnode A queue node to be cached.
+ */
+void
+PushQNode(  //
+    MCSLock* const qnode) noexcept
+{
+  if (reinterpret_cast<uintptr_t>(_tls) == kEmptyTag) {
+    _tls = qnode;
+  } else {
+    PushQNodeSlow(qnode);
+  }
+}
 
 }  // namespace
 
@@ -71,9 +170,9 @@ auto
 MCSLock::LockS()  //
     -> SGuard
 {
-  auto* qnode = _tls ? _tls.release() : new MCSLock{};
+  auto* qnode = PopQNode();
   qnode->LockWord().store(kNull, kRelaxed);
-  auto ptr = std::bit_cast<uint64_t>(qnode) | kSLock;
+  auto ptr = reinterpret_cast<uint64_t>(qnode) | kSLock;
 
   auto cur = LockWord().load(kRelaxed);
   while (true) {
@@ -85,24 +184,28 @@ MCSLock::LockS()  //
     CPP_UTILITY_SPINLOCK_HINT
   }
 
-  _tls.reset(qnode);
+  PushQNode(qnode);
   ptr = cur & kPtrMask;
-  qnode = std::bit_cast<MCSLock*>(ptr);
-  if (cur & kXLock) {  // wait for the predecessor to release the lock
-    while ((cur & kPtrMask) == ptr && (cur & kXLock)) {
-      std::this_thread::yield();
-      cur = LockWord().load(kAcquire);
-    }
+  qnode = reinterpret_cast<MCSLock*>(ptr);
+  if (cur & kIXLock) {  // wait for the predecessor to release the lock
+    SpinWithYield(
+        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t ptr) noexcept -> bool {
+          if ((*cur & kPtrMask) != ptr || (*cur & kIXLock) == 0) return true;
+          *cur = lock.load(kAcquire);
+          return false;
+        },
+        LockWord(), &cur, ptr);
     if ((cur & kPtrMask) != ptr) {
       while (true) {  // wait for the successor to fill its pointer
         ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
         if (ptr) break;
         CPP_UTILITY_SPINLOCK_HINT
       }
-      auto* const next = std::bit_cast<MCSLock*>(ptr);
-      while (next->LockWord().load(kAcquire) & kXLock) {
-        std::this_thread::yield();
-      }
+      SpinWithYield(
+          [](std::atomic_ref<uint64_t> next) noexcept -> bool {
+            return (next.load(kAcquire) & kIXLock) == 0;
+          },
+          reinterpret_cast<MCSLock*>(ptr)->LockWord());
     }
   }
 end:
@@ -113,48 +216,26 @@ auto
 MCSLock::LockSIX()  //
     -> SIXGuard
 {
-  auto* const qnode = _tls ? _tls.release() : new MCSLock{};
-  const auto new_tail = std::bit_cast<uint64_t>(qnode) | kXLock;
+  auto* const qnode = PopQNode();
+  const auto new_tail = reinterpret_cast<uint64_t>(qnode) | kIXLock;
 
   auto cur = LockWord().load(kRelaxed);
   while (true) {
-    qnode->LockWord().store(cur & kLockMask, kRelaxed);
+    qnode->LockWord().store((cur & kLockMask) | kOwned, kRelaxed);
     if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kRelaxed)) break;
     CPP_UTILITY_SPINLOCK_HINT
   }
 
-  auto* const tail = std::bit_cast<MCSLock*>(cur & kPtrMask);
+  auto* const tail = reinterpret_cast<MCSLock*>(cur & kPtrMask);
   if (tail) {  // wait for the predecessor to release the lock
     tail->LockWord().fetch_add(new_tail & kPtrMask, kRelease);
-    while (qnode->LockWord().load(kAcquire) & kXLock) {
-      std::this_thread::yield();
-    }
+    SpinWithYield(
+        [](std::atomic_ref<uint64_t> qnode) noexcept -> bool {
+          return (qnode.load(kAcquire) & kIXLock) == 0;
+        },
+        qnode->LockWord());
   }
   return SIXGuard{this, qnode};
-}
-
-auto
-MCSLock::LockX()  //
-    -> XGuard
-{
-  auto* const qnode = _tls ? _tls.release() : new MCSLock{};
-  const auto new_tail = std::bit_cast<uint64_t>(qnode) | kXLock;
-
-  auto cur = LockWord().load(kRelaxed);
-  while (true) {
-    qnode->LockWord().store(cur & kLockMask, kRelaxed);
-    if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kRelaxed)) break;
-    CPP_UTILITY_SPINLOCK_HINT
-  }
-
-  auto* const tail = std::bit_cast<MCSLock*>(cur & kPtrMask);
-  if (tail) {  // wait for the predecessor to release the lock
-    tail->LockWord().fetch_add(new_tail & kPtrMask, kRelease);
-    while (qnode->LockWord().load(kAcquire) & kLockMask) {
-      std::this_thread::yield();
-    }
-  }
-  return XGuard{this, qnode};
 }
 
 /*############################################################################*
@@ -163,9 +244,9 @@ MCSLock::LockX()  //
 
 void
 MCSLock::UnlockS(  //
-    MCSLock* const qnode)
+    MCSLock* const qnode) noexcept
 {
-  const auto this_ptr = std::bit_cast<uint64_t>(qnode);
+  const auto this_ptr = reinterpret_cast<uint64_t>(qnode);
   auto next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
   if (next_ptr == kNull) {  // this is the tail node
     auto cur = LockWord().load(kRelaxed);
@@ -174,7 +255,7 @@ MCSLock::UnlockS(  //
       if (unlock & kLockMask) {
         if (LockWord().compare_exchange_weak(cur, unlock, kRelease, kRelaxed)) return;
       } else if (LockWord().compare_exchange_weak(cur, kNull, kAcqRel, kRelaxed)) {
-        _tls.reset(qnode);
+        PushQNode(qnode);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
@@ -187,33 +268,29 @@ MCSLock::UnlockS(  //
     }
   }
 
-  auto* const next = std::bit_cast<MCSLock*>(next_ptr);
-  if ((next->LockWord().fetch_sub(kSLock, kAcqRel) & kLockMask) == kSLock) {
-    _tls.reset(qnode);
+  auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
+  const auto old = next->LockWord().fetch_sub(kSLock, kAcqRel);
+  if ((old & kLockMask) == kSLock) {
+    PushQNode(qnode);
+  }
+  if ((old & (kOwned | kLockMask)) == kSLock) {  // the successor's owner has released the lock
+    PassLock(next);
   }
 }
 
 void
-MCSLock::UnlockSIX(  //
-    MCSLock* const qnode)
+MCSLock::PassLock(  //
+    MCSLock* const qnode) noexcept
 {
-  // wait for shared lock holders to release their locks
-  uint64_t next_ptr{};
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* next_ptr) -> bool {
-        *next_ptr = lock.load(kAcquire);
-        return (*next_ptr & kSMask) == kNoLocks;
-      },
-      qnode->LockWord(), &next_ptr);
-
-  const auto this_ptr = std::bit_cast<uint64_t>(qnode);
+  const auto this_ptr = reinterpret_cast<uint64_t>(qnode);
+  auto next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
   if (next_ptr == kNull) {  // this is the tail node
     auto cur = LockWord().load(kRelaxed);
     while ((cur & kPtrMask) == this_ptr) {
-      if (cur & kSMask) {
-        if (LockWord().compare_exchange_weak(cur, cur ^ kXLock, kRelease, kRelaxed)) return;
+      if (cur & kSMask) {  // the shared lock holders take over this node
+        if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
       } else if (LockWord().compare_exchange_weak(cur, kNull, kRelease, kRelaxed)) {
-        _tls.reset(qnode);
+        PushQNode(qnode);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
@@ -226,65 +303,9 @@ MCSLock::UnlockSIX(  //
     }
   }
 
-  auto* const next = std::bit_cast<MCSLock*>(next_ptr);
-  if ((next->LockWord().fetch_xor(kXLock, kRelease) & kLockMask) == kXLock) {
-    _tls.reset(qnode);
-  }
-}
-
-void
-MCSLock::UnlockX(  //
-    MCSLock* const qnode)
-{
-  const auto this_ptr = std::bit_cast<uint64_t>(qnode);
-  auto next_ptr = qnode->LockWord().load(kAcquire);
-  assert((next_ptr & kLockMask) == kNoLocks);
-  if (next_ptr == kNull) {  // this is the tail node
-    auto cur = LockWord().load(kRelaxed);
-    while ((cur & kPtrMask) == this_ptr) {
-      if (cur & kSMask) {
-        if (LockWord().compare_exchange_weak(cur, cur ^ kXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, kNull, kRelease, kRelaxed)) {
-        _tls.reset(qnode);
-        return;
-      }
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-  }
-
-  auto* const next = std::bit_cast<MCSLock*>(next_ptr);
-  if ((next->LockWord().fetch_xor(kXLock, kRelease) & kLockMask) == kXLock) {
-    _tls.reset(qnode);
-  }
-}
-
-/*############################################################################*
- * Shared lock guards
- *############################################################################*/
-
-auto
-MCSLock::SGuard::operator=(  //
-    SGuard&& rhs) noexcept   //
-    -> SGuard&
-{
-  if (dest_) {
-    dest_->UnlockS(qnode_);
-  }
-  dest_ = std::exchange(rhs.dest_, nullptr);
-  qnode_ = rhs.qnode_;
-  return *this;
-}
-
-MCSLock::SGuard::~SGuard()
-{
-  if (dest_) {
-    dest_->UnlockS(qnode_);
+  auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
+  if ((next->LockWord().fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
+    PushQNode(qnode);
   }
 }
 
@@ -293,64 +314,39 @@ MCSLock::SGuard::~SGuard()
  *############################################################################*/
 
 auto
-MCSLock::SIXGuard::operator=(  //
-    SIXGuard&& rhs) noexcept   //
-    -> SIXGuard&
-{
-  if (dest_) {
-    dest_->UnlockSIX(qnode_);
-  }
-  dest_ = std::exchange(rhs.dest_, nullptr);
-  qnode_ = rhs.qnode_;
-  return *this;
-}
-
-MCSLock::SIXGuard::~SIXGuard()
-{
-  if (dest_) {
-    dest_->UnlockSIX(qnode_);
-  }
-}
-
-auto
-MCSLock::SIXGuard::UpgradeToX()  //
-    -> XGuard
+MCSLock::SIXGuard::DowngradeToS() noexcept  //
+    -> SGuard
 {
   if (!dest_) [[unlikely]] {
-    return XGuard{};
+    return SGuard{};
   }
 
-  uint64_t next_ptr;
-  while (true) {  // wait for shared lock holders to release their locks
-    next_ptr = qnode_->LockWord().load(kAcquire);
-    if ((next_ptr & kSMask) == kNoLocks) break;
-    std::this_thread::yield();
-  }
-  return XGuard{std::exchange(dest_, nullptr), qnode_};
-}
+  // join the shared lock holders that take over this node, and then release
+  // the SIX lock as usual (i.e., the predecessor's last shared lock holder
+  // may pass this node instead of this thread)
+  auto* const lock = std::exchange(dest_, nullptr);
+  const auto this_ptr = reinterpret_cast<uint64_t>(qnode_);
+  auto next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
+  if (next_ptr == kNull) {  // this is the tail node
+    auto cur = lock->LockWord().load(kRelaxed);
+    while ((cur & kPtrMask) == this_ptr) {
+      if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
+        lock->UnlockSIX(qnode_);
+        return SGuard{lock, qnode_};
+      }
+      CPP_UTILITY_SPINLOCK_HINT
+    }
 
-/*############################################################################*
- * Exclusive lock guards
- *############################################################################*/
-
-auto
-MCSLock::XGuard::operator=(  //
-    XGuard&& rhs) noexcept   //
-    -> XGuard&
-{
-  if (dest_) {
-    dest_->UnlockX(qnode_);
+    while (true) {  // wait until successor fills in its next field
+      next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
+      if (next_ptr) break;
+      CPP_UTILITY_SPINLOCK_HINT
+    }
   }
-  dest_ = std::exchange(rhs.dest_, nullptr);
-  qnode_ = rhs.qnode_;
-  return *this;
-}
 
-MCSLock::XGuard::~XGuard()
-{
-  if (dest_) {
-    dest_->UnlockX(qnode_);
-  }
+  reinterpret_cast<MCSLock*>(next_ptr)->LockWord().fetch_add(kSLock, kRelaxed);
+  lock->UnlockSIX(qnode_);
+  return SGuard{lock, qnode_};
 }
 
 }  // namespace dbgroup::lock

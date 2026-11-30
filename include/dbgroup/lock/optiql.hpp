@@ -20,7 +20,6 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -38,6 +37,22 @@ class OptiQL
 {
  public:
   /*##########################################################################*
+   * Public type declarations
+   *##########################################################################*/
+
+  /**
+   * @brief A scoped guard for exclusive locks.
+   *
+   */
+  class XGuard;
+
+  /**
+   * @brief A guard for optimistic reads with version-based verification.
+   *
+   */
+  class OptGuard;
+
+  /*##########################################################################*
    * Public constants
    *##########################################################################*/
 
@@ -45,13 +60,70 @@ class OptiQL
   static constexpr uint64_t kQNodeNum = 1UL << 16UL;
 
   /*##########################################################################*
-   * Public inner classes
+   * Public constructors and assignment operators
+   *##########################################################################*/
+
+  constexpr OptiQL() noexcept = default;
+
+  OptiQL(const OptiQL&) = delete;
+  OptiQL(OptiQL&&) = delete;
+
+  auto operator=(const OptiQL&) -> OptiQL& = delete;
+  auto operator=(OptiQL&&) -> OptiQL& = delete;
+
+  /*##########################################################################*
+   * Public destructors
+   *##########################################################################*/
+
+  ~OptiQL() = default;
+
+  /*##########################################################################*
+   * Public APIs
    *##########################################################################*/
 
   /**
-   * @brief A class for representing a guard instance for exclusive locks.
+   * @return An empty guard instance with the current version value.
    *
+   * @note This function does not give up reading a version value and continues
+   * with busy waiting.
    */
+  [[nodiscard]]
+  auto
+  GetVersion() noexcept  //
+      -> OptGuard
+  {
+    uint64_t cur{};
+    while (true) {
+      cur = LockWord().load(kAcquire);
+      if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
+        break;  // released or opportunistically readable
+      }
+      CPP_UTILITY_SPINLOCK_HINT
+    }
+
+    return OptGuard{this, static_cast<uint32_t>(cur & kVersionMask)};
+  }
+
+  /**
+   * @brief Get an exclusive lock.
+   *
+   * @return A guard instance for the acquired lock.
+   * @note This function does not give up acquiring a lock and continues with
+   * spinlock and back-off.
+   */
+  [[nodiscard]]
+  auto
+  LockX() noexcept  //
+      -> XGuard
+  {
+    uint32_t ver{};
+    return AcquireX(ver, kSkipVerify);
+  }
+
+  /*##########################################################################*
+   * Public type definitions
+   *##########################################################################*/
+
   class XGuard
   {
    public:
@@ -90,9 +162,20 @@ class OptiQL
 
     auto operator=(const XGuard&) -> XGuard& = delete;
 
-    auto operator=(             //
+    auto
+    operator=(                  //
         XGuard&& rhs) noexcept  //
-        -> XGuard&;
+        -> XGuard&
+    {
+      if (dest_) {
+        dest_->UnlockX(qid_, old_ver_, new_ver_);
+      }
+      dest_ = std::exchange(rhs.dest_, nullptr);
+      qid_ = rhs.qid_;
+      old_ver_ = rhs.old_ver_;
+      new_ver_ = rhs.new_ver_;
+      return *this;
+    }
 
     /*########################################################################*
      * Public destructors
@@ -102,7 +185,12 @@ class OptiQL
      * @brief Destroy this instance and release a lock if holding.
      *
      */
-    ~XGuard();
+    ~XGuard()
+    {
+      if (dest_) {
+        dest_->UnlockX(qid_, old_ver_, new_ver_);
+      }
+    }
 
     /*########################################################################*
      * Public APIs
@@ -159,10 +247,6 @@ class OptiQL
     uint32_t new_ver_{};
   };
 
-  /**
-   * @brief A class for representing a guard instance for optimistic locking.
-   *
-   */
   class OptGuard
   {
    public:
@@ -240,8 +324,10 @@ class OptiQL
       while (true) {
         std::atomic_thread_fence(kAcquire);
         cur = dest_->LockWord().load(kRelaxed);
-        if ((cur & kXAndOPReadMask) != kXLock) break;  // released or opportunistically readable
-        std::this_thread::yield();
+        if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
+          break;  // released or opportunistically readable
+        }
+        CPP_UTILITY_SPINLOCK_HINT
       }
 
       const auto expected = ver_;
@@ -261,8 +347,18 @@ class OptiQL
      * version.
      */
     [[nodiscard]]
-    auto TryLockX(  //
-        uint32_t mask = kNoMask) -> XGuard;
+    auto
+    TryLockX(                                    //
+        const uint32_t mask = kNoMask) noexcept  //
+        -> XGuard
+    {
+      std::atomic_thread_fence(kAcquire);
+      auto guard = dest_->AcquireX(ver_, mask);
+      if (guard) {
+        dest_ = nullptr;
+      }
+      return guard;
+    }
 
    private:
     /*########################################################################*
@@ -275,60 +371,6 @@ class OptiQL
     /// @brief A version when creating this guard.
     uint32_t ver_{};
   };
-
-  /*##########################################################################*
-   * Public constructors and assignment operators
-   *##########################################################################*/
-
-  constexpr OptiQL() noexcept = default;
-
-  OptiQL(const OptiQL&) = delete;
-  OptiQL(OptiQL&&) = delete;
-
-  auto operator=(const OptiQL&) -> OptiQL& = delete;
-  auto operator=(OptiQL&&) -> OptiQL& = delete;
-
-  /*##########################################################################*
-   * Public destructors
-   *##########################################################################*/
-
-  ~OptiQL() = default;
-
-  /*##########################################################################*
-   * Public APIs
-   *##########################################################################*/
-
-  /**
-   * @return An empty guard instance with the current version value.
-   *
-   * @note This function does not give up reading a version value and continues
-   * with spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto
-  GetVersion() noexcept  //
-      -> OptGuard
-  {
-    uint64_t cur{};
-    while (true) {
-      cur = LockWord().load(kAcquire);
-      if ((cur & kXAndOPReadMask) != kXLock) break;  // released or opportunistically readable
-      std::this_thread::yield();
-    }
-
-    return OptGuard{this, static_cast<uint32_t>(cur & kVersionMask)};
-  }
-
-  /**
-   * @brief Get an exclusive lock.
-   *
-   * @return A guard instance for the acquired lock.
-   * @note This function does not give up acquiring a lock and continues with
-   * spinlock and back-off.
-   */
-  [[nodiscard]]
-  auto LockX()  //
-      -> XGuard;
 
  private:
   /*##########################################################################*
@@ -360,7 +402,7 @@ class OptiQL
   [[nodiscard]]
   auto AcquireX(  //
       uint32_t& ver,
-      uint32_t mask)  //
+      uint32_t mask) noexcept  //
       -> XGuard;
 
   /**
@@ -375,7 +417,7 @@ class OptiQL
   void UnlockX(  //
       uint64_t qid,
       uint64_t old_ver,
-      uint64_t new_ver);
+      uint64_t new_ver) noexcept;
 
   /*##########################################################################*
    * Internal constants
@@ -404,6 +446,9 @@ class OptiQL
 
   /// @brief A bit mask for extracting a lock state.
   static constexpr uint64_t kLockMask = ~(kVersionMask | kQIDMask);
+
+  /// @brief A bitmask for skipping version verification.
+  static constexpr uint32_t kSkipVerify = 0U;
 
   /*##########################################################################*
    * Static assertions

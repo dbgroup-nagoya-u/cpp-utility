@@ -24,7 +24,6 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <stdexcept>
 #include <thread>
 
 // local sources
@@ -125,7 +124,7 @@ class EpochManager
   {
     const auto id = IDManager::GetThreadID();
     if (id >= thread_num_) [[unlikely]] {
-      throw std::out_of_range{"EpochManager: The thread ID exceeded the capacity."};
+      ThrowThreadIDOverflow();
     }
     auto& tls = tls_fields_[id];
     assert(!tls.active.load(kRelaxed));                // nested guards are not allowed
@@ -161,6 +160,16 @@ class EpochManager
    */
   void AdvanceEpochWorker(  //
       const std::function<Serial(void)>& get_new_epoch);
+
+  /**
+   * @brief Throw an exception for thread IDs exceeding the capacity.
+   *
+   * @throw std::out_of_range always.
+   * @note This function is defined out of line to keep the throwing code from
+   * blocking the inlining of `CreateEpochGuard`.
+   */
+  [[noreturn]]
+  static void ThrowThreadIDOverflow();
 
   /*##########################################################################*
    * Internal member variables

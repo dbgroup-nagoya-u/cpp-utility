@@ -82,7 +82,7 @@ StopWatch::Start() noexcept
 
 void
 StopWatch::Stop(  //
-    const size_t cnt)
+    const size_t cnt) noexcept
 {
   using NS = std::chrono::nanoseconds;
 
@@ -116,8 +116,8 @@ StopWatch::Stop(  //
 }
 
 auto
-StopWatch::Quantile(       //
-    const double q) const  //
+StopWatch::Quantile(                //
+    const double q) const noexcept  //
     -> size_t
 {
   if (exec_num_ == 0) return 0;  // no measurements

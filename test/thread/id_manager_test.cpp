@@ -95,11 +95,11 @@ class IDManagerFixture : public ::testing::Test
         std::this_thread::sleep_for(std::chrono::microseconds{1});
       }
     }
-    for (auto&& t : threads) {
+    for (auto& t : threads) {
       t.join();
     }
 
-    for (auto&& flag : reserved) {
+    for (const auto flag : reserved) {
       EXPECT_TRUE(flag);
     }
   }
@@ -112,6 +112,15 @@ class IDManagerFixture : public ::testing::Test
 TEST_F(IDManagerFixture, GetThreadIDReturnsUniqueIDs)
 {  //
   ReserveAllThreadIDs();
+}
+
+TEST_F(IDManagerFixture, GetThreadIDReturnsTheSameIDInEachThread)
+{
+  std::thread{[] {
+    const auto id = IDManager::GetThreadID();
+    EXPECT_TRUE(IDManager::IsReserved(id));
+    EXPECT_EQ(IDManager::GetThreadID(), id);
+  }}.join();
 }
 
 TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
@@ -145,7 +154,7 @@ TEST_F(IDManagerFixture, IsReservedShowsProperBoolValues)
       EXPECT_TRUE(IDManager::IsReserved(id));
     }
   }
-  for (auto&& t : threads) {
+  for (auto& t : threads) {
     t.join();
   }
 
@@ -181,15 +190,15 @@ TEST_F(IDManagerFixture, ThreadHeartBeatsShowProperBoolValues)
     while (cnt.load(std::memory_order_acquire) < kLogicalCoreNum) {
       std::this_thread::sleep_for(std::chrono::microseconds{1});
     }
-    for (auto&& flag : hbs) {
+    for (const auto& flag : hbs) {
       EXPECT_FALSE(flag.expired());
     }
   }
-  for (auto&& t : threads) {
+  for (auto& t : threads) {
     t.join();
   }
 
-  for (auto&& flag : hbs) {
+  for (const auto& flag : hbs) {
     EXPECT_TRUE(flag.expired());
   }
 }

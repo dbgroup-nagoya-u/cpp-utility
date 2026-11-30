@@ -19,15 +19,16 @@
 
 // C++ standard libraries
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/queue_node_holder.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -103,7 +104,7 @@ class OMCSLock
    * @return An empty guard instance with the current version value.
    *
    * @note This function does not give up reading a version value and continues
-   * with spinlock and back-off.
+   * with busy waiting.
    */
   [[nodiscard]]
   auto
@@ -113,8 +114,10 @@ class OMCSLock
     uint64_t cur{};
     while (true) {
       cur = LockWord().load(kAcquire);
-      if ((cur & kXLock) == 0) break;
-      std::this_thread::yield();
+      if ((cur & kXLock) == 0) [[likely]] {
+        break;
+      }
+      CPP_UTILITY_SPINLOCK_HINT
     }
 
     return OptGuard{this, static_cast<uint32_t>(cur)};
@@ -128,8 +131,13 @@ class OMCSLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockS() noexcept  //
-      -> SGuard;
+  auto
+  LockS() noexcept  //
+      -> SGuard
+  {
+    uint32_t ver{};
+    return AcquireS(ver, kSkipVerify);
+  }
 
   /**
    * @brief Get a shared-with-intent-exclusive lock.
@@ -139,8 +147,13 @@ class OMCSLock
    * spinlock and back-off.
    */
   [[nodiscard]]
-  auto LockSIX() noexcept  //
-      -> SIXGuard;
+  auto
+  LockSIX() noexcept  //
+      -> SIXGuard
+  {
+    uint32_t ver{};
+    return AcquireSIX(ver, kSkipVerify);
+  }
 
   /**
    * @brief Get an exclusive lock.
@@ -356,8 +369,35 @@ class OMCSLock
      * ownership.
      */
     [[nodiscard]]
-    auto UpgradeToX() noexcept  //
-        -> XGuard;
+    auto
+    UpgradeToX() noexcept  //
+        -> XGuard
+    {
+      if (!dest_) [[unlikely]] {
+        return XGuard{};
+      }
+
+      auto* const qnode = QNodeHolder::GetQNode(qid_);
+      while (qnode->lock_state.load(kAcquire) & kSMask) {
+        // wait for shared lock holders to release their locks
+        CPP_UTILITY_SPINLOCK_HINT
+      }
+      dest_->LockWord().fetch_xor(kXLock, kAcquire);
+      std::atomic_thread_fence(kRelease);  // make the X bit visible before writes
+
+      return XGuard{std::exchange(dest_, nullptr), qid_, ver_};
+    }
+
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto DowngradeToS() noexcept  //
+        -> SGuard;
 
    private:
     /*########################################################################*
@@ -498,6 +538,21 @@ class OMCSLock
       return SIXGuard{std::exchange(dest_, nullptr), qid_, new_ver_};
     }
 
+    /**
+     * @brief Downgrade this lock to an S lock.
+     *
+     * @return The lock guard for an S lock.
+     * @note After calling the function, this lock guard abandons the lock's
+     * ownership.
+     */
+    [[nodiscard]]
+    auto
+    DowngradeToS() noexcept  //
+        -> SGuard
+    {
+      return DowngradeToSIX().DowngradeToS();
+    }
+
    private:
     /*########################################################################*
      * Internal member variables
@@ -631,13 +686,17 @@ class OMCSLock
       uint64_t cur;
       while (true) {
         cur = dest_->LockWord().load(kRelaxed);
-        if ((cur & kXLock) == 0) break;
-        std::this_thread::yield();
+        if ((cur & kXLock) == 0) [[likely]] {
+          break;
+        }
+        CPP_UTILITY_SPINLOCK_HINT
       }
 
       const auto expected = ver_;
       ver_ = static_cast<uint32_t>(cur);
-      if (((ver_ ^ expected) & mask) == 0) return true;
+      if (((ver_ ^ expected) & mask) == 0) [[likely]] {
+        return true;
+      }
       if (++retry_num_ < max_retry) return false;  // continue with OCC
 
       FallBackToSLock(cur);
@@ -679,9 +738,18 @@ class OMCSLock
      * spinlock and back-off.
      */
     [[nodiscard]]
-    auto TryLockS(                         //
-        uint32_t mask = kNoMask) noexcept  //
-        -> SGuard;
+    auto
+    TryLockS(                                    //
+        const uint32_t mask = kNoMask) noexcept  //
+        -> SGuard
+    {
+      std::atomic_thread_fence(kAcquire);
+      auto guard = dest_->AcquireS(ver_, mask);
+      if (guard) {
+        dest_ = nullptr;
+      }
+      return guard;
+    }
 
     /**
      * @brief Get an SIX lock if a given version is the same as the current one.
@@ -691,9 +759,18 @@ class OMCSLock
      * @retval An empty guard instance otherwise.
      */
     [[nodiscard]]
-    auto TryLockSIX(                       //
-        uint32_t mask = kNoMask) noexcept  //
-        -> SIXGuard;
+    auto
+    TryLockSIX(                                  //
+        const uint32_t mask = kNoMask) noexcept  //
+        -> SIXGuard
+    {
+      std::atomic_thread_fence(kAcquire);
+      auto guard = dest_->AcquireSIX(ver_, mask);
+      if (guard) {
+        dest_ = nullptr;
+      }
+      return guard;
+    }
 
     /**
      * @brief Get an X lock if a given version is the same as the current one.
@@ -745,6 +822,25 @@ class OMCSLock
   };
 
  private:
+  /*##########################################################################*
+   * Internal types
+   *##########################################################################*/
+
+  /**
+   * @brief A class for representing nodes in queue locks.
+   *
+   */
+  struct QNode {
+    /// @brief The next queue node if exist.
+    std::atomic<QNode*> next;
+
+    /// @brief The state of this node (an owner flag, lock states, and this node's ID).
+    std::atomic<uint64_t> lock_state;
+  };
+
+  /// @brief A class for managing thread local queue nodes.
+  using QNodeHolder = component::QueueNodeHolder<QNode, kQNodeNum>;
+
   /*##########################################################################*
    * Internal APIs
    *##########################################################################*/
@@ -810,7 +906,26 @@ class OMCSLock
    * @note If a thread calls this function without acquiring an SIX lock, it
    * will corrupt an internal lock state.
    */
-  void UnlockSIX(  //
+  void
+  UnlockSIX(  //
+      const uint64_t qid) noexcept
+  {
+    auto* const qnode = QNodeHolder::GetQNode(qid);
+    if (qnode->lock_state.fetch_xor(kOwned, kAcqRel) & kSMask) {
+      return;  // the predecessor's last shared lock holder will pass the lock
+    }
+    PassLock(qid);
+  }
+
+  /**
+   * @brief Pass a lock to the successor and release a given queue node.
+   *
+   * @param qid A queue node ID that holds the lock.
+   * @note This function must be called by the last thread that releases the
+   * lock, i.e., after both the owner of the queue node and the predecessor's
+   * shared lock holders have released the lock.
+   */
+  void PassLock(  //
       uint64_t qid) noexcept;
 
   /**
@@ -828,8 +943,11 @@ class OMCSLock
       uint64_t old_ver,
       uint64_t new_ver) noexcept
   {
+    // X locks have waited for the predecessor's shared lock holders, so no one
+    // refers to the owner flag of this node
+    assert((QNodeHolder::GetQNode(qid)->lock_state.load(kRelaxed) & kSMask) == 0);
     LockWord().fetch_xor(kXLock | (old_ver ^ new_ver), kRelease);
-    UnlockSIX(qid);
+    PassLock(qid);
   }
 
   /**
@@ -843,10 +961,47 @@ class OMCSLock
       -> uint64_t;
 
   /*##########################################################################*
+   * Internal constants
+   *##########################################################################*/
+
+  /// @brief A lock state representing an intent-exclusive lock.
+  static constexpr uint64_t kIXLock = 1UL << 62UL;
+
+  /// @brief A lock state representing a shared lock.
+  static constexpr uint64_t kSLock = 1UL << 48UL;
+
+  /// @brief A bit shift for QNode.
+  static constexpr uint64_t kQIDShift = 32UL;
+
+  /// @brief A bit mask for extracting a version value.
+  static constexpr uint64_t kVersionMask = ~(~0UL << kQIDShift);
+
+  /// @brief A bit mask for extracting a node pointer.
+  static constexpr uint64_t kQIDMask = (kSLock - 1UL) ^ kVersionMask;
+
+  /// @brief A bit mask for extracting a lock state.
+  static constexpr uint64_t kLockMask = ~(kVersionMask | kQIDMask | kXLock);
+
+  /// @brief A bit mask for extracting a sharedlock state.
+  static constexpr uint64_t kSMask = kLockMask ^ kIXLock;
+
+  /// @brief A bit mask for extracting an X-lock state and a version value.
+  static constexpr uint64_t kXAndVersionMask = kXLock | kVersionMask;
+
+  /// @brief A flag in queue nodes for indicating that their owners hold locks.
+  static constexpr uint64_t kOwned = 1UL << 63UL;
+
+  /// @brief A bitmask for skipping version verification.
+  static constexpr uint32_t kSkipVerify = 0U;
+
+  /*##########################################################################*
    * Static assertions
    *##########################################################################*/
 
   static_assert(std::atomic_ref<uint64_t>::is_always_lock_free);
+
+  // guard checks are not required for accessing the thread local holder
+  static_assert(std::is_trivially_destructible_v<QNodeHolder>);
 
   /*##########################################################################*
    * Internal member variables
@@ -854,6 +1009,13 @@ class OMCSLock
 
   /// @brief The current lock state (accessed only via `LockWord`).
   alignas(std::atomic_ref<uint64_t>::required_alignment) mutable uint64_t lock_;
+
+  /*##########################################################################*
+   * Static variables
+   *##########################################################################*/
+
+  /// @brief A thread local queue node container.
+  static thread_local QNodeHolder tls_holder_;  // NOLINT
 };
 
 /*############################################################################*

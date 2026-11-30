@@ -20,8 +20,7 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <thread>
-#include <utility>
+#include <type_traits>
 
 // local sources
 #include "dbgroup/constants.hpp"
@@ -52,13 +51,6 @@ struct QNode {
 using QNodeHolder = component::QueueNodeHolder<QNode, OptiQL::kQNodeNum>;
 
 /*############################################################################*
- * Local constants
- *############################################################################*/
-
-/// @brief A bitmask for skipping version verification.
-constexpr uint32_t kSkipVerify = 0U;
-
-/*############################################################################*
  * Static variables
  *############################################################################*/
 // NOLINTBEGIN
@@ -67,19 +59,10 @@ constexpr uint32_t kSkipVerify = 0U;
 thread_local QNodeHolder tls_holder{};
 
 // NOLINTEND
+
+// guard checks are not required for accessing the thread local holder
+static_assert(std::is_trivially_destructible_v<QNodeHolder>);
 }  // namespace
-
-/*############################################################################*
- * Public APIs
- *############################################################################*/
-
-auto
-OptiQL::LockX()  //
-    -> XGuard
-{
-  uint32_t ver{};
-  return AcquireX(ver, kSkipVerify);
-}
 
 /*############################################################################*
  * Internal APIs
@@ -88,7 +71,7 @@ OptiQL::LockX()  //
 auto
 OptiQL::AcquireX(  //
     uint32_t& ver,
-    const uint32_t mask)  //
+    const uint32_t mask) noexcept  //
     -> XGuard
 {
   const auto qid = tls_holder.GetQID();
@@ -113,9 +96,11 @@ OptiQL::AcquireX(  //
     // wait until predecessor gives up the lock
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
-    while (!qnode->hold_lock.load(kAcquire)) {
-      std::this_thread::yield();
-    }
+    SpinWithYield(
+        [](const std::atomic_bool* hold_lock) noexcept -> bool {
+          return hold_lock->load(kAcquire);
+        },
+        &(qnode->hold_lock));
     // disable opportunistic read (the flag may have been cleared by successors)
     cur = LockWord().fetch_and(~kOPReadFlag, kAcquire);
   }
@@ -134,7 +119,7 @@ void
 OptiQL::UnlockX(  //
     const uint64_t qid,
     const uint64_t old_ver,
-    const uint64_t new_ver)
+    const uint64_t new_ver) noexcept
 {
   auto* const qnode = QNodeHolder::GetQNode(qid);
 
@@ -159,49 +144,6 @@ OptiQL::UnlockX(  //
   }
   next_ptr->hold_lock.store(true, kRelease);
   tls_holder.ReleaseQID(qid);
-}
-
-/*############################################################################*
- * Exclusive lock guards
- *############################################################################*/
-
-auto
-OptiQL::XGuard::operator=(  //
-    XGuard&& rhs) noexcept  //
-    -> XGuard&
-{
-  if (dest_) {
-    dest_->UnlockX(qid_, old_ver_, new_ver_);
-  }
-  dest_ = std::exchange(rhs.dest_, nullptr);
-  qid_ = rhs.qid_;
-  old_ver_ = rhs.old_ver_;
-  new_ver_ = rhs.new_ver_;
-  return *this;
-}
-
-OptiQL::XGuard::~XGuard()
-{
-  if (dest_) {
-    dest_->UnlockX(qid_, old_ver_, new_ver_);
-  }
-}
-
-/*############################################################################*
- * Optimistic lock guards
- *############################################################################*/
-
-auto
-OptiQL::OptGuard::TryLockX(  //
-    const uint32_t mask)     //
-    -> XGuard
-{
-  std::atomic_thread_fence(kAcquire);
-  auto guard = dest_->AcquireX(ver_, mask);
-  if (guard) {
-    dest_ = nullptr;
-  }
-  return guard;
 }
 
 }  // namespace dbgroup::lock

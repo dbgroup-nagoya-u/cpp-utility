@@ -165,9 +165,9 @@ TYPED_TEST(  //
     HybridLockFixture,
     TryLockSWithVersionChangesFail)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   {
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
   }
   const auto cur_ver = this->lock_.GetVersion().GetVersion();
 
@@ -181,9 +181,9 @@ TYPED_TEST(  //
     HybridLockFixture,
     TryLockSIXWithVersionChangesFail)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   {
-    [[maybe_unused]] auto&& x_guard = this->lock_.LockX();
+    [[maybe_unused]] const auto x_guard = this->lock_.LockX();
   }
   const auto cur_ver = this->lock_.GetVersion().GetVersion();
 
@@ -197,11 +197,11 @@ TYPED_TEST(  //
     HybridLockFixture,
     TryLockSWithMaskIgnoreMaskedBits)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   this->FlipMaskedBit(opt_guard.GetVersion());
   const auto cur_ver = this->lock_.GetVersion().GetVersion();
 
-  auto&& s_guard = opt_guard.TryLockS(~kMaskedBit);
+  const auto s_guard = opt_guard.TryLockS(~kMaskedBit);
   ASSERT_TRUE(s_guard);
   EXPECT_EQ(s_guard.GetVersion(), cur_ver);
 }
@@ -210,11 +210,11 @@ TYPED_TEST(  //
     HybridLockFixture,
     TryLockSIXWithMaskIgnoreMaskedBits)
 {
-  auto&& opt_guard = this->lock_.GetVersion();
+  auto opt_guard = this->lock_.GetVersion();
   this->FlipMaskedBit(opt_guard.GetVersion());
   const auto cur_ver = this->lock_.GetVersion().GetVersion();
 
-  auto&& six_guard = opt_guard.TryLockSIX(~kMaskedBit);
+  const auto six_guard = opt_guard.TryLockSIX(~kMaskedBit);
   ASSERT_TRUE(six_guard);
   EXPECT_EQ(six_guard.GetVersion(), cur_ver);
 }
@@ -229,7 +229,7 @@ TYPED_TEST(  //
 {
   const auto ver = this->lock_.GetVersion().GetVersion();
   {
-    auto&& s_guard = this->lock_.LockS();
+    const auto s_guard = this->lock_.LockS();
     EXPECT_EQ(s_guard.GetVersion(), ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
@@ -241,7 +241,7 @@ TYPED_TEST(  //
 {
   const auto ver = this->lock_.GetVersion().GetVersion();
   {
-    auto&& six_guard = this->lock_.LockSIX();
+    const auto six_guard = this->lock_.LockSIX();
     EXPECT_EQ(six_guard.GetVersion(), ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
@@ -253,7 +253,7 @@ TYPED_TEST(  //
 {
   const auto ver = this->lock_.GetVersion().GetVersion();
   {
-    auto&& x_guard = this->lock_.LockSIX().UpgradeToX();
+    const auto x_guard = this->lock_.LockSIX().UpgradeToX();
     ASSERT_TRUE(x_guard);
     EXPECT_EQ(x_guard.GetVersion(), ver);
   }
@@ -267,9 +267,9 @@ TYPED_TEST(  //
 {
   const auto new_ver = this->lock_.GetVersion().GetVersion() + 10;
   {
-    auto&& x_guard = this->lock_.LockX();
+    auto x_guard = this->lock_.LockX();
     x_guard.SetVersion(new_ver);
-    auto&& six_guard = x_guard.DowngradeToSIX();
+    const auto six_guard = x_guard.DowngradeToSIX();
     ASSERT_TRUE(six_guard);
     EXPECT_EQ(six_guard.GetVersion(), new_ver);
 
@@ -279,6 +279,40 @@ TYPED_TEST(  //
     EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
+}
+
+// downgrading publishes a new version while keeping the S lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    DowngradeXToSWithSetVersionPublishVersion)
+{
+  const auto new_ver = this->lock_.GetVersion().GetVersion() + 10;
+  {
+    auto x_guard = this->lock_.LockX();
+    x_guard.SetVersion(new_ver);
+    const auto s_guard = x_guard.DowngradeToS();
+    ASSERT_TRUE(s_guard);
+    EXPECT_EQ(s_guard.GetVersion(), new_ver);
+
+    // optimistic reads do not wait for S locks
+    this->RunInAnotherThread([this] { return this->lock_.GetVersion(); }, kExpectSucceed);
+    this->t_.join();
+    EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
+  }
+  EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
+}
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    DowngradeSIXToSKeepVersion)
+{
+  const auto ver = this->lock_.GetVersion().GetVersion();
+  {
+    const auto s_guard = this->lock_.LockSIX().DowngradeToS();
+    ASSERT_TRUE(s_guard);
+    EXPECT_EQ(s_guard.GetVersion(), ver);
+  }
+  EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
 }
 
 }  // namespace dbgroup::lock::test

@@ -41,7 +41,8 @@ readability-*,
 -readability-inconsistent-declaration-parameter-name,
 -readability-magic-numbers,
 -readability-redundant-member-init,
-performance-*,'
+performance-*,
+-performance-no-int-to-ptr,'
 WarningsAsErrors: ''
 HeaderFilterRegex: '.*include/.*'
 FormatStyle:     none
