@@ -30,8 +30,16 @@
 namespace dbgroup::lock
 {
 /**
- * @brief A class for representing the MCS queue lock.
+ * @brief An optimistic queuing lock (OptiQL).
  *
+ * The 64-bit lock word consists of the following fields:
+ *
+ * | Bits   | Field   | Description                                    |
+ * |--------|---------|------------------------------------------------|
+ * | 63     | X       | A flag for exclusive locks held or requested.  |
+ * | 62     | OP      | An opportunistic read flag.                    |
+ * | 61..32 | Tail    | The ID of the tail queue node.                 |
+ * | 31..0  | Version | A version value for optimistic reads.          |
  */
 class OptiQL
 {

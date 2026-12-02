@@ -33,8 +33,16 @@
 namespace dbgroup::lock
 {
 /**
- * @brief A class for representing simple optimistic locks.
+ * @brief An optimistic backoff lock.
  *
+ * The 64-bit lock word consists of the following fields:
+ *
+ * | Bits   | Field   | Description                                    |
+ * |--------|---------|------------------------------------------------|
+ * | 63     | X       | An exclusive lock flag.                        |
+ * | 62     | SIX     | A shared-with-intent-exclusive lock flag.      |
+ * | 61..32 | S       | The number of shared lock holders.             |
+ * | 31..0  | Version | A version value for optimistic reads.          |
  */
 class OptimisticLock
 {

@@ -31,8 +31,20 @@
 namespace dbgroup::lock
 {
 /**
- * @brief A class for representing the MCS queue lock.
+ * @brief An MCS queue lock.
  *
+ * The 64-bit lock word consists of the following fields:
+ *
+ * | Bits   | Field   | Description                                    |
+ * |--------|---------|------------------------------------------------|
+ * | 63     | -       | Unused (see below).                            |
+ * | 62     | IX      | A flag for SIX/X locks held or requested.      |
+ * | 61..47 | S       | The number of shared lock holders.             |
+ * | 46..0  | Tail    | The address of the tail queue node.            |
+ *
+ * Queue nodes are instances of this class and use the same layout, where
+ * bit 63 indicates that their owners hold locks and bits 46..0 hold the
+ * address of the successor.
  */
 class MCSLock
 {

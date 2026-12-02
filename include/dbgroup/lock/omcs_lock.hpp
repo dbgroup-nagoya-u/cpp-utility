@@ -34,8 +34,17 @@
 namespace dbgroup::lock
 {
 /**
- * @brief An optimistic MCS lock.
+ * @brief An optimistic MCS queue lock.
  *
+ * The 64-bit lock word consists of the following fields:
+ *
+ * | Bits   | Field   | Description                                    |
+ * |--------|---------|------------------------------------------------|
+ * | 63     | X       | An exclusive lock flag.                        |
+ * | 62     | IX      | A flag for SIX/X locks held or requested.      |
+ * | 61..48 | S       | The number of shared lock holders.             |
+ * | 47..32 | Tail    | The ID of the tail queue node.                 |
+ * | 31..0  | Version | A version value for optimistic reads.          |
  */
 class OMCSLock
 {
