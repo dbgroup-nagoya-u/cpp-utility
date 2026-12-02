@@ -477,4 +477,54 @@ TEST(  //
   EXPECT_EQ(grd.GetVersion() + kInsDelMask, 0);
 }
 
+TEST(  //
+    VerNETest,
+    CompareVersionsOfGuardsAndValues)
+{
+  lock::OptimisticLock lock{};
+  const auto old_grd = lock.GetVersion();
+  const uint32_t old_ver = old_grd.GetVersion();
+  {
+    auto grd = lock.LockX();
+    VerIncrement<kInsDelMask>(grd);
+  }
+  const auto new_grd = lock.GetVersion();
+  const uint32_t new_ver = new_grd.GetVersion();
+
+  // guards and version values can be mixed
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_grd, new_grd));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_grd, new_ver));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_ver, new_grd));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_ver, new_ver));
+
+  // only the bits in a mask are compared
+  EXPECT_FALSE(VerNE<kSMOMask>(old_grd, new_ver));
+  EXPECT_FALSE(VerNE<kSMOMask>(old_ver, new_ver));
+}
+
+TEST(  //
+    VerEQTest,
+    CompareVersionsOfGuardsAndValues)
+{
+  lock::OptimisticLock lock{};
+  const auto old_grd = lock.GetVersion();
+  const uint32_t old_ver = old_grd.GetVersion();
+  {
+    auto grd = lock.LockX();
+    VerIncrement<kInsDelMask>(grd);
+  }
+  const auto new_grd = lock.GetVersion();
+  const uint32_t new_ver = new_grd.GetVersion();
+
+  // guards and version values can be mixed
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_grd, new_grd));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_grd, new_ver));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_ver, new_grd));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_ver, new_ver));
+
+  // only the bits in a mask are compared
+  EXPECT_TRUE(VerEQ<kSMOMask>(old_grd, new_ver));
+  EXPECT_TRUE(VerEQ<kSMOMask>(old_ver, new_ver));
+}
+
 }  // namespace dbgroup::index::test

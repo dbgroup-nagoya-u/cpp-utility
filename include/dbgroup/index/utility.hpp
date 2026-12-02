@@ -285,25 +285,57 @@ VerIncrement(  //
 
 /**
  * @tparam kMask A bitmask for extracting a target version.
- * @tparam VerGuard1 A class for representing a versioned guard.
- * @tparam VerGuard2 A class for representing a versioned guard.
- * @param rhs A versioned guard.
- * @param lhs A versioned guard.
- * @retval true if the given guards have different version bits in the mask.
+ * @tparam Ver1 A class for representing a versioned guard or `uint32_t`.
+ * @tparam Ver2 A class for representing a versioned guard or `uint32_t`.
+ * @param rhs A versioned guard or a version value.
+ * @param lhs A versioned guard or a version value.
+ * @retval true if the given guards (or versions) have different version bits
+ * in the mask.
  * @retval false otherwise.
+ * @note Version values are useful for retaining old versions because some
+ * guards overwrite their versions when verification or locking fails.
  */
-template <uint32_t kMask, class VerGuard1, class VerGuard2>
+template <uint32_t kMask, class Ver1, class Ver2>
 constexpr auto
 VerNE(  //
-    const VerGuard1& rhs,
-    const VerGuard2& lhs) noexcept  //
+    const Ver1& rhs,
+    const Ver2& lhs) noexcept  //
     -> bool
 {
   static_assert(                 //
       kMask + ~kMask + 1U == 0,  //
       "A bit mask must be a contiguous sequence of leftmost bits.");
 
-  return (rhs.GetVersion() ^ lhs.GetVersion()) & kMask;
+  constexpr auto kGetVersion = []<class T>(const T& ver) noexcept -> uint32_t {
+    if constexpr (std::is_same_v<T, uint32_t>) {
+      return ver;
+    } else {
+      return ver.GetVersion();
+    }
+  };
+  return (kGetVersion(rhs) ^ kGetVersion(lhs)) & kMask;
+}
+
+/**
+ * @tparam kMask A bitmask for extracting a target version.
+ * @tparam Ver1 A class for representing a versioned guard or `uint32_t`.
+ * @tparam Ver2 A class for representing a versioned guard or `uint32_t`.
+ * @param rhs A versioned guard or a version value.
+ * @param lhs A versioned guard or a version value.
+ * @retval true if the given guards (or versions) have the same version bits in
+ * the mask.
+ * @retval false otherwise.
+ * @note Version values are useful for retaining old versions because some
+ * guards overwrite their versions when verification or locking fails.
+ */
+template <uint32_t kMask, class Ver1, class Ver2>
+constexpr auto
+VerEQ(  //
+    const Ver1& rhs,
+    const Ver2& lhs) noexcept  //
+    -> bool
+{
+  return !VerNE<kMask>(rhs, lhs);
 }
 
 /**
