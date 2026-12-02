@@ -27,6 +27,7 @@
 #include <limits>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 // external libraries
 #ifdef CPP_UTILITY_HAS_BYTESWAP
@@ -139,7 +140,7 @@ template <class T>
 constexpr auto
 GetSrcAddr(                 //
     const T& obj) noexcept  //
-    -> std::conditional_t<IsVarLenData<T>(), const T, const T*>
+    -> std::conditional_t<IsVarLenData<T>(), const std::remove_pointer_t<T>*, const T*>
 {
   if constexpr (IsVarLenData<T>()) {
     return obj;
