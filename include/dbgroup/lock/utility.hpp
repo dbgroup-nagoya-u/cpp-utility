@@ -217,7 +217,7 @@ constexpr uint32_t kNoMask = ~0U;
  *
  * @param proc A target procedure.
  * @param args Arguments for executing a given procedure.
- * @tparam Func A function pointer.
+ * @tparam Func A class of callable objects (e.g., lambdas) that return bool.
  * @tparam Args A parameter pack for calling a given function.
  */
 template <class Func, class... Args>
@@ -241,7 +241,7 @@ SpinWithBackoff(  //
  *
  * @param proc A target procedure.
  * @param args Arguments for executing a given procedure.
- * @tparam Func A function pointer.
+ * @tparam Func A class of callable objects (e.g., lambdas) that return bool.
  * @tparam Args A parameter pack for calling a given function.
  */
 template <class Func, class... Args>
