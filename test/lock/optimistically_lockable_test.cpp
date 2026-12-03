@@ -85,6 +85,19 @@ TYPED_TEST(  //
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), new_ver);
 }
 
+TYPED_TEST(  //
+    OptimisticLockFixture,
+    ResetVersionWithXLockKeepVersion)
+{
+  const auto ver = this->lock_.GetVersion().GetVersion();
+  {
+    auto x_guard = this->lock_.LockX();
+    x_guard.SetVersion(ver + 10);
+    x_guard.ResetVersion();
+  }
+  EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
+}
+
 /*----------------------------------------------------------------------------*
  * Optimistic guard tests
  *----------------------------------------------------------------------------*/

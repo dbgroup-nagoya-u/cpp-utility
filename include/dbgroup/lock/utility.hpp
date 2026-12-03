@@ -99,6 +99,7 @@ concept OptimisticXGuard = requires(T& x, uint32_t ver) {
   { static_cast<bool>(x) } noexcept -> std::convertible_to<bool>;
   { x.GetVersion() } noexcept -> std::convertible_to<uint32_t>;
   x.SetVersion(ver);
+  { x.ResetVersion() } noexcept;
 };
 
 /**

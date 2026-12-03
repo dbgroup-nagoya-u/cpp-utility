@@ -237,6 +237,23 @@ class OptiQL
       new_ver_ = ver;
     }
 
+    /**
+     * @brief Reset the version after unlocking to the version when this lock
+     * was acquired (i.e., the result of `GetVersion()`).
+     *
+     * Unlocking increments the version by default, so this function is useful
+     * when a writer gives up modifying the protected data (e.g., if it fails
+     * to acquire another lock), not to fail concurrent optimistic readers.
+     *
+     * @note The caller must guarantee that no data protected by this lock has
+     * been modified.
+     */
+    constexpr void
+    ResetVersion() noexcept
+    {
+      new_ver_ = old_ver_;
+    }
+
    private:
     /*########################################################################*
      * Internal member variables
