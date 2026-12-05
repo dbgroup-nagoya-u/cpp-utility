@@ -267,17 +267,22 @@ class FixLenWrapper
    * @brief Bulkload specified key/payload pairs.
    *
    * @tparam Entry A container for a key/payload pair.
+   * @tparam Args Classes of additional arguments.
    * @param entries All entries for bulkload.
-   * @param thread_num The number of threads used for bulkload.
+   * @param args Additional arguments passed to the index as is (e.g., the
+   * number of threads, fill factors, and index-specific parameters).
    */
-  template <class Entry>
+  template <class Entry, class... Args>
   void
   Bulkload(  //
       const std::vector<Entry>& entries,
-      const size_t thread_num = 1)
+      Args&&... args)
     requires HasBulkloadMethod<Index, Key, Payload>
+             && requires(Index& idx, const std::vector<Entry>& e, Args&&... a) {
+                  idx.Bulkload(e, std::forward<Args>(a)...);
+                }
   {
-    index_.Bulkload(entries, thread_num);
+    index_.Bulkload(entries, std::forward<Args>(args)...);
   }
 
   /**
