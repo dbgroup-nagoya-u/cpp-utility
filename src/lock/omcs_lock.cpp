@@ -174,8 +174,7 @@ OMCSLock::PassLock(  //
     while (((cur & kQIDMask) >> kQIDShift) == qid) {
       if (cur & kSMask) {  // the shared lock holders take over this node
         if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, cur & kXAndVersionMask, kRelease,
-                                                  kRelaxed)) {
+      } else if (LockWord().compare_exchange_weak(cur, cur & kXAndVersionMask, kAcqRel, kRelaxed)) {
         tls_holder_.ReleaseQID(qid);
         return;
       }

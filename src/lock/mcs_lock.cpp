@@ -289,7 +289,7 @@ MCSLock::PassLock(  //
     while ((cur & kPtrMask) == this_ptr) {
       if (cur & kSMask) {  // the shared lock holders take over this node
         if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, kNull, kRelease, kRelaxed)) {
+      } else if (LockWord().compare_exchange_weak(cur, kNull, kAcqRel, kRelaxed)) {
         PushQNode(qnode);
         return;
       }
