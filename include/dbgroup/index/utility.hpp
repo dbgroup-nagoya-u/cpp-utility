@@ -181,10 +181,10 @@ ParseEntry(                       //
     return {key, payload, key_len, pay_len};
   } else if constexpr (kTupleSize == 3) {
     const auto& [key, payload, key_len] = entry;
-    return {key, payload, key_len, sizeof(Payload)};
+    return {key, payload, key_len, sizeof(Payload)};  // NOLINT(bugprone-sizeof-expression)
   } else {
     const auto& [key, payload] = entry;
-    return {key, payload, sizeof(Key), sizeof(Payload)};
+    return {key, payload, sizeof(Key), sizeof(Payload)};  // NOLINT(bugprone-sizeof-expression)
   }
 }
 
