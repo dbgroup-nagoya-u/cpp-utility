@@ -622,8 +622,8 @@ class OMCSLock
         OptGuard&& obj) noexcept
         : dest_{std::exchange(obj.dest_, nullptr)}
         , qid_{obj.qid_}
-        , ver_{obj.ver_}
         , retry_num_{obj.retry_num_}
+        , ver_{obj.ver_}
         , has_lock_{std::exchange(obj.has_lock_, false)}
     {
     }
@@ -690,7 +690,7 @@ class OMCSLock
 
     /**
      * @param mask A bitmask for representing bits to be verified.
-     * @param max_retry The maximum number of optimistic reads.
+     * @param max_retry Using a shared lock after retrying this number of times.
      * @retval true if a target version does not change from an expected one.
      * @retval false otherwise.
      */
@@ -723,7 +723,7 @@ class OMCSLock
       if (((ver_ ^ expected) & mask) == 0) [[likely]] {
         return true;
       }
-      if (++retry_num_ < max_retry) return false;  // continue with OCC
+      if (retry_num_++ < max_retry) return false;  // continue with OCC
 
       FallBackToSLock(cur);
       return false;
@@ -847,11 +847,11 @@ class OMCSLock
     /// @brief The corresponding queue node for unlocking.
     uint64_t qid_{};
 
+    /// @brief The number of retries for version verification.
+    size_t retry_num_{};
+
     /// @brief A version when creating this guard.
     uint32_t ver_{};
-
-    /// @brief The number of retries for version verification.
-    uint16_t retry_num_{};
 
     /// @brief A flag indicating whether this instance is holding a lock.
     bool has_lock_{};
@@ -1064,6 +1064,7 @@ static_assert(OptimisticallyLockable<OMCSLock>);
 static_assert(HybridLockable<OMCSLock>);
 static_assert(std::is_trivially_default_constructible_v<OMCSLock>);
 static_assert(std::is_trivially_destructible_v<OMCSLock>);
+static_assert(sizeof(OMCSLock::OptGuard) <= 32);
 
 }  // namespace dbgroup::lock
 

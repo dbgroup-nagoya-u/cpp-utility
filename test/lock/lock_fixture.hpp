@@ -768,7 +768,7 @@ class LockFixture : public ::testing::Test
         std::this_thread::sleep_for(kWaitTimeMill);
       }};
       std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 1);  // fall back to an S lock
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
       holder.join();
 
       // the S lock must be released by the next verification
@@ -782,6 +782,47 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
       p.set_value(!verified && released);
+    }}.detach();
+
+    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    EXPECT_TRUE(f.get());
+    delete lock;
+  }
+
+  /**
+   * @brief Verify that an optimistic guard retries the given number of times
+   * before falling back to an S lock.
+   *
+   * @note The optimistic guard fails verification while another thread holds
+   * an SIX lock. If the guard falls back to an S lock too early, the final X
+   * lock blocks the procedure forever, so a lock instance is leaked on purpose.
+   */
+  static void
+  VerifyRetryBeforeFallback()
+    requires HybridLockable<Lock>
+  {
+    auto* const lock = new Lock{};  // leaked if the following procedure is blocked
+    std::promise<bool> p{};
+    auto f = p.get_future();
+    std::thread{[lock, p = std::move(p)]() mutable {
+      auto opt_guard = lock->GetVersion();
+      {  // change the version
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+
+      std::thread holder{[lock] {
+        [[maybe_unused]] const auto six_guard = lock->LockSIX();
+        std::this_thread::sleep_for(kWaitTimeMill);
+      }};
+      std::this_thread::sleep_for(kWaitTimeMill / 5);
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 1);  // retry once
+      holder.join();
+
+      // the guard does not hold an S lock, so an X lock must be acquired
+      {
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+      p.set_value(!verified);
     }}.detach();
 
     ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
@@ -817,7 +858,7 @@ class LockFixture : public ::testing::Test
         std::this_thread::sleep_for(kWaitTimeMill);
       }};
       std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 1);  // fall back to an S lock
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
       holder.join();
 
       // the guard has the current version, so trying to lock must succeed

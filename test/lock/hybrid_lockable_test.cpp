@@ -157,6 +157,15 @@ TYPED_TEST(  //
   }
 }
 
+// the optimistic guard must not fall back to an S lock until it has retried
+// the given number of times
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithMaxRetryRetryBeforeFallback)
+{
+  TestFixture::VerifyRetryBeforeFallback();
+}
+
 // the optimistic guard falls back to an S lock, and trying to lock must reuse
 // or release it
 TYPED_TEST(  //

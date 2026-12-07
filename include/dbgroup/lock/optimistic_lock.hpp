@@ -607,8 +607,8 @@ class OptimisticLock
     constexpr OptGuard(  //
         OptGuard&& obj) noexcept
         : dest_{std::exchange(obj.dest_, nullptr)}
-        , ver_{obj.ver_}
         , retry_num_{obj.retry_num_}
+        , ver_{obj.ver_}
         , has_lock_{std::exchange(obj.has_lock_, false)}
     {
     }
@@ -710,7 +710,7 @@ class OptimisticLock
       if (((ver_ ^ expected) & mask) == 0) [[likely]] {
         return true;
       }
-      if (++retry_num_ < max_retry) return false;  // continue with OCC
+      if (retry_num_++ < max_retry) return false;  // continue with OCC
 
       FallBackToSLock();
       return false;
@@ -799,11 +799,11 @@ class OptimisticLock
     /// @brief The address of a target lock.
     OptimisticLock* dest_{};
 
+    /// @brief The number of retries for version verification.
+    size_t retry_num_{};
+
     /// @brief A version when creating this guard.
     uint32_t ver_{};
-
-    /// @brief The number of retries for version verification.
-    uint16_t retry_num_{};
 
     /// @brief A flag indicating whether this instance is holding a lock.
     bool has_lock_{};
@@ -919,6 +919,7 @@ static_assert(OptimisticallyLockable<OptimisticLock>);
 static_assert(HybridLockable<OptimisticLock>);
 static_assert(std::is_trivially_default_constructible_v<OptimisticLock>);
 static_assert(std::is_trivially_destructible_v<OptimisticLock>);
+static_assert(sizeof(OptimisticLock::OptGuard) <= 32);
 
 }  // namespace dbgroup::lock
 
