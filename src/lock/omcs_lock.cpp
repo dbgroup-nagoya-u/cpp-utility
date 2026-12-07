@@ -180,12 +180,12 @@ OMCSLock::PassLock(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-  }
 
-  while (true) {  // wait until successor fills in its next field
-    next_ptr = qnode->next.load(kAcquire);
-    if (next_ptr) break;
-    CPP_UTILITY_SPINLOCK_HINT
+    while (true) {  // wait until successor fills in its next field
+      next_ptr = qnode->next.load(kAcquire);
+      if (next_ptr) break;
+      CPP_UTILITY_SPINLOCK_HINT
+    }
   }
 
   if ((next_ptr->lock_state.fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
