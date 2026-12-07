@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef DBGROUP_BENCHMARK_STOP_WATCH_HPP_
-#define DBGROUP_BENCHMARK_STOP_WATCH_HPP_
+#ifndef CPP_UTILITY_DBGROUP_BENCHMARK_STOP_WATCH_HPP_
+#define CPP_UTILITY_DBGROUP_BENCHMARK_STOP_WATCH_HPP_
 
 // C++ standard libraries
 #include <algorithm>
@@ -188,4 +188,4 @@ class StopWatch
 
 }  // namespace dbgroup::benchmark
 
-#endif  // DBGROUP_BENCHMARK_STOP_WATCH_HPP_
+#endif  // CPP_UTILITY_DBGROUP_BENCHMARK_STOP_WATCH_HPP_

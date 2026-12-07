@@ -73,7 +73,7 @@ struct CompareAsCString {
 /// @brief A flag for indicating closed intervals
 constexpr bool kClosed = true;
 
-/// @brief A flag for indicating closed intervals
+/// @brief A flag for indicating open intervals
 constexpr bool kOpen = false;
 
 /// @brief A bit mask for extracting insert/delete versions.

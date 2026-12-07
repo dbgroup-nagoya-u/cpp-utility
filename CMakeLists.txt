@@ -24,7 +24,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   set(
     DBGROUP_WORD_SIZE
     "8" CACHE STRING
-    "The expected cache line size in bytes."
+    "The expected word size in bytes."
   )
 
   set(
@@ -102,7 +102,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   # Build targets
   #----------------------------------------------------------------------------#
 
-  # build as a header-only library
+  # build as a static library
   add_library(${PROJECT_NAME} STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/stop_watch.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/pessimistic_lock.cpp"
