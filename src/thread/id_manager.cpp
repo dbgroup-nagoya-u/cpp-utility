@@ -62,8 +62,8 @@ void
 IDManager::SetMaxThreadNum(  //
     const size_t thread_num)
 {
-  if (thread_num > kMaxThreadCapacity) [[unlikely]] {
-    throw std::out_of_range{"IDManager: The number of worker threads exceeded the upperbound."};
+  if (thread_num == 0 || thread_num > kMaxThreadCapacity) [[unlikely]] {
+    throw std::out_of_range{"IDManager: The number of worker threads must be in [1, capacity]."};
   }
   _max_thread_num.store(thread_num, kRelaxed);
 }

@@ -151,6 +151,7 @@ OptimisticLock::OptGuard::TryLockSIX(  //
   SpinWithBackoff(
       [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected,
          uint32_t mask) noexcept -> bool {
+        std::atomic_thread_fence(kAcquire);
         auto cur = lock.load(kAcquire);
         *ver = static_cast<uint32_t>(cur);
         return ((*ver ^ expected) & mask)

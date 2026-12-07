@@ -18,6 +18,7 @@
 #include "dbgroup/thread/epoch_manager.hpp"
 
 // C++ standard libraries
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>

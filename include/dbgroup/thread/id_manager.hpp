@@ -59,6 +59,8 @@ class IDManager
    * @brief Set the maximum number of worker threads.
    *
    * @param thread_num The expected number of threads.
+   * @throw std::out_of_range if `thread_num` is zero or exceeds the thread
+   * capacity.
    */
   static void SetMaxThreadNum(  //
       size_t thread_num);

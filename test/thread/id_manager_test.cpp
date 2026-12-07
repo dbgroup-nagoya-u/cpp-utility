@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -121,6 +122,18 @@ TEST_F(IDManagerFixture, GetThreadIDReturnsTheSameIDInEachThread)
     EXPECT_TRUE(IDManager::IsReserved(id));
     EXPECT_EQ(IDManager::GetThreadID(), id);
   }}.join();
+}
+
+TEST_F(IDManagerFixture, SetMaxThreadNumWithZeroThrowOutOfRange)
+{
+  EXPECT_THROW(IDManager::SetMaxThreadNum(0), std::out_of_range);
+  EXPECT_EQ(IDManager::GetMaxThreadNum(), kLogicalCoreNum);  // keep the previous value
+}
+
+TEST_F(IDManagerFixture, SetMaxThreadNumOverCapacityThrowOutOfRange)
+{
+  EXPECT_THROW(IDManager::SetMaxThreadNum(kMaxThreadCapacity + 1), std::out_of_range);
+  EXPECT_EQ(IDManager::GetMaxThreadNum(), kLogicalCoreNum);  // keep the previous value
 }
 
 TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
