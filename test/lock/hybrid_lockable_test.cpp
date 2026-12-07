@@ -157,6 +157,29 @@ TYPED_TEST(  //
   }
 }
 
+// the optimistic guard falls back to an S lock, and trying to lock must reuse
+// or release it
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockSWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kSLock);
+}
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockSIXWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kSIXLock);
+}
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockXWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kXLock);
+}
+
 /*----------------------------------------------------------------------------*
  * Lock tests via optimistic guards with version changes
  *----------------------------------------------------------------------------*/

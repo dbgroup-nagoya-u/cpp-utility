@@ -769,6 +769,11 @@ class OMCSLock
         const uint32_t mask = kNoMask) noexcept  //
         -> SGuard
     {
+      if (has_lock_) [[unlikely]] {  // reuse the S lock acquired by falling back
+        has_lock_ = false;
+        return SGuard{std::exchange(dest_, nullptr), qid_, ver_};
+      }
+
       std::atomic_thread_fence(kAcquire);
       auto guard = dest_->AcquireS(ver_, mask);
       if (guard) {
@@ -790,6 +795,11 @@ class OMCSLock
         const uint32_t mask = kNoMask) noexcept  //
         -> SIXGuard
     {
+      if (has_lock_) [[unlikely]] {  // release the S lock acquired by falling back
+        dest_->UnlockS(qid_);
+        has_lock_ = false;
+      }
+
       std::atomic_thread_fence(kAcquire);
       auto guard = dest_->AcquireSIX(ver_, mask);
       if (guard) {

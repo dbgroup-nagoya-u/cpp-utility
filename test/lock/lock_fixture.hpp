@@ -789,6 +789,64 @@ class LockFixture : public ::testing::Test
     delete lock;
   }
 
+  /**
+   * @brief Verify that trying to lock via an optimistic guard succeeds after
+   * it falls back to an S lock, and that the S lock is not leaked.
+   *
+   * @param lock_type A lock type to be acquired via the optimistic guard.
+   * @note The optimistic guard falls back to an S lock while another thread
+   * holds an SIX lock. If the S lock is leaked, the final X lock blocks the
+   * procedure forever, so a lock instance is leaked on purpose.
+   */
+  static void
+  VerifyTryLockAfterFallback(  //
+      const LockType lock_type)
+    requires HybridLockable<Lock>
+  {
+    auto* const lock = new Lock{};  // leaked if the following procedure is blocked
+    std::promise<bool> p{};
+    auto f = p.get_future();
+    std::thread{[lock, lock_type, p = std::move(p)]() mutable {
+      auto opt_guard = lock->GetVersion();
+      {  // change the version
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+
+      std::thread holder{[lock] {
+        [[maybe_unused]] const auto six_guard = lock->LockSIX();
+        std::this_thread::sleep_for(kWaitTimeMill);
+      }};
+      std::this_thread::sleep_for(kWaitTimeMill / 5);
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 1);  // fall back to an S lock
+      holder.join();
+
+      // the guard has the current version, so trying to lock must succeed
+      bool locked{};
+      switch (lock_type) {
+        case kSLock:
+          locked = static_cast<bool>(opt_guard.TryLockS());
+          break;
+        case kSIXLock:
+          locked = static_cast<bool>(opt_guard.TryLockSIX());
+          break;
+        case kXLock:
+          locked = static_cast<bool>(opt_guard.TryLockX());
+          break;
+        case kFree:
+        default:
+          break;
+      }
+      {
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+      p.set_value(!verified && locked);
+    }}.detach();
+
+    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    EXPECT_TRUE(f.get());
+    delete lock;
+  }
+
   /*##########################################################################*
    * Internal member variables
    *##########################################################################*/
