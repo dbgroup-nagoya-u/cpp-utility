@@ -29,6 +29,7 @@
 // local sources
 #include "dbgroup/constants.hpp"
 #include "dbgroup/lock/component/queue_node_holder.hpp"
+#include "dbgroup/lock/component/unique_guard.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -48,6 +49,17 @@ namespace dbgroup::lock
  */
 class OMCSLock
 {
+  /*##########################################################################*
+   * Type aliases
+   *##########################################################################*/
+
+  using SMode = component::SMode;
+  using SIXMode = component::SIXMode;
+  using XMode = component::XMode;
+  using SGuardBase = component::UniqueGuard<OMCSLock, SMode, component::QIDVersion>;
+  using SIXGuardBase = component::UniqueGuard<OMCSLock, SIXMode, component::QIDVersion>;
+  using XGuardBase = component::UniqueGuard<OMCSLock, XMode, component::QIDXVersions>;
+
  public:
   /*##########################################################################*
    * Public type declarations
@@ -183,7 +195,7 @@ class OMCSLock
    * Public type definitions
    *##########################################################################*/
 
-  class SGuard
+  class SGuard : public SGuardBase
   {
    public:
     /*########################################################################*
@@ -197,66 +209,17 @@ class OMCSLock
      * @param qid A queue node ID to be held.
      * @param ver The current version.
      */
-    constexpr SGuard(  //
+    constexpr explicit SGuard(  //
         OMCSLock* const dest,
         const uint64_t qid,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , qid_{qid}
-        , ver_{ver}
+        : SGuardBase{dest, qid, ver}
     {
-    }
-
-    constexpr SGuard(  //
-        SGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qid_{obj.qid_}
-        , ver_{obj.ver_}
-    {
-    }
-
-    auto
-    operator=(                  //
-        SGuard&& rhs) noexcept  //
-        -> SGuard&
-    {
-      if (dest_) {
-        dest_->UnlockS(qid_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qid_ = rhs.qid_;
-      ver_ = rhs.ver_;
-      return *this;
-    }
-
-    // forbid copying
-    SGuard(const SGuard&) = delete;
-    auto operator=(const SGuard&) -> SGuard& = delete;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~SGuard()
-    {
-      if (dest_) {
-        dest_->UnlockS(qid_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -266,25 +229,11 @@ class OMCSLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return ver_;
+      return ctx_.ver;
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OMCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    uint64_t qid_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t ver_{};
   };
 
-  class SIXGuard
+  class SIXGuard : public SIXGuardBase
   {
    public:
     /*########################################################################*
@@ -298,66 +247,17 @@ class OMCSLock
      * @param qid A queue node ID to be held.
      * @param ver The current version.
      */
-    constexpr SIXGuard(  //
+    constexpr explicit SIXGuard(  //
         OMCSLock* const dest,
         const uint64_t qid,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , qid_{qid}
-        , ver_{ver}
+        : SIXGuardBase{dest, qid, ver}
     {
-    }
-
-    constexpr SIXGuard(  //
-        SIXGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qid_{obj.qid_}
-        , ver_{obj.ver_}
-    {
-    }
-
-    auto
-    operator=(                    //
-        SIXGuard&& rhs) noexcept  //
-        -> SIXGuard&
-    {
-      if (dest_) {
-        dest_->UnlockSIX(qid_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qid_ = rhs.qid_;
-      ver_ = rhs.ver_;
-      return *this;
-    }
-
-    // forbid copying
-    SIXGuard(const SIXGuard&) = delete;
-    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~SIXGuard()
-    {
-      if (dest_) {
-        dest_->UnlockSIX(qid_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -367,7 +267,7 @@ class OMCSLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return ver_;
+      return ctx_.ver;
     }
 
     /**
@@ -386,7 +286,7 @@ class OMCSLock
         return XGuard{};
       }
 
-      auto* const qnode = QNodeHolder::GetQNode(qid_);
+      auto* const qnode = QNodeHolder::GetQNode(ctx_.qid);
       while (qnode->lock_state.load(kAcquire) & kSMask) {
         // wait for shared lock holders to release their locks
         CPP_UTILITY_SPINLOCK_HINT
@@ -394,7 +294,7 @@ class OMCSLock
       dest_->LockWord().fetch_xor(kXLock, kAcquire);
       std::atomic_thread_fence(kRelease);  // make the X bit visible before writes
 
-      return XGuard{std::exchange(dest_, nullptr), qid_, ver_};
+      return XGuard{std::exchange(dest_, nullptr), ctx_.qid, ctx_.ver};
     }
 
     /**
@@ -407,23 +307,9 @@ class OMCSLock
     [[nodiscard]]
     auto DowngradeToS() noexcept  //
         -> SGuard;
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OMCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    uint64_t qid_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t ver_{};
   };
 
-  class XGuard
+  class XGuard : public XGuardBase
   {
    public:
     /*########################################################################*
@@ -437,69 +323,17 @@ class OMCSLock
      * @param qid A queue node ID to be held.
      * @param ver The current version.
      */
-    constexpr XGuard(  //
+    constexpr explicit XGuard(  //
         OMCSLock* const dest,
         const uint64_t qid,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , qid_{qid}
-        , old_ver_{ver}
-        , new_ver_{ver + 1U}
+        : XGuardBase{dest, qid, ver, ver + 1U}
     {
-    }
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qid_{obj.qid_}
-        , old_ver_{obj.old_ver_}
-        , new_ver_{obj.new_ver_}
-    {
-    }
-
-    auto
-    operator=(                  //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&
-    {
-      if (dest_) {
-        dest_->UnlockX(qid_, old_ver_, new_ver_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qid_ = rhs.qid_;
-      old_ver_ = rhs.old_ver_;
-      new_ver_ = rhs.new_ver_;
-      return *this;
-    }
-
-    // forbid copying
-    XGuard(const XGuard&) = delete;
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    ~XGuard()
-    {
-      if (dest_) {
-        dest_->UnlockX(qid_, old_ver_, new_ver_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -509,7 +343,7 @@ class OMCSLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return old_ver_;
+      return ctx_.old_ver;
     }
 
     /**
@@ -521,7 +355,7 @@ class OMCSLock
     SetVersion(  //
         const uint32_t ver) noexcept
     {
-      new_ver_ = ver;
+      ctx_.new_ver = ver;
     }
 
     /**
@@ -538,7 +372,7 @@ class OMCSLock
     constexpr void
     ResetVersion() noexcept
     {
-      new_ver_ = old_ver_;
+      ctx_.new_ver = ctx_.old_ver;
     }
 
     /**
@@ -559,9 +393,9 @@ class OMCSLock
         return SIXGuard{};
       }
 
-      const auto ver_xor = static_cast<uint64_t>(old_ver_ ^ new_ver_);
+      const auto ver_xor = static_cast<uint64_t>(ctx_.old_ver ^ ctx_.new_ver);
       dest_->LockWord().fetch_xor(kXLock | ver_xor, kRelease);
-      return SIXGuard{std::exchange(dest_, nullptr), qid_, new_ver_};
+      return SIXGuard{std::exchange(dest_, nullptr), ctx_.qid, ctx_.new_ver};
     }
 
     /**
@@ -578,23 +412,6 @@ class OMCSLock
     {
       return DowngradeToSIX().DowngradeToS();
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OMCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    uint64_t qid_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t old_ver_{};
-
-    /// @brief A version when failing verification.
-    uint32_t new_ver_{};
   };
 
   class OptGuard
@@ -859,6 +676,13 @@ class OMCSLock
 
  private:
   /*##########################################################################*
+   * Friend classes
+   *##########################################################################*/
+
+  template <class, class, class>
+  friend class component::UniqueGuard;
+
+  /*##########################################################################*
    * Internal types
    *##########################################################################*/
 
@@ -891,6 +715,28 @@ class OMCSLock
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @brief Release a lock held by a guard.
+   *
+   * @tparam Mode A tag for representing the mode of a held lock.
+   * @tparam Context A class of additional states for unlocking.
+   * @param ctx Additional states held by the guard.
+   */
+  template <class Mode, class Context>
+  void
+  Unlock(  //
+      [[maybe_unused]] const Context& ctx) noexcept
+  {
+    if constexpr (std::is_same_v<Mode, SMode>) {
+      UnlockS(ctx.qid);
+    } else if constexpr (std::is_same_v<Mode, SIXMode>) {
+      UnlockSIX(ctx.qid);
+    } else {
+      static_assert(std::is_same_v<Mode, XMode>);
+      UnlockX(ctx.qid, ctx.old_ver, ctx.new_ver);
+    }
   }
 
   /**

@@ -112,6 +112,7 @@
     "PACMMOD",
     "pthread",
     "PVLDB",
+    "QIDX",
     "qnode",
     "qnodes",
     "RELWITHDEBINFO",

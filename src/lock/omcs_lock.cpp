@@ -243,14 +243,14 @@ OMCSLock::SIXGuard::DowngradeToS() noexcept  //
   // the SIX lock as usual (i.e., the predecessor's last shared lock holder
   // may pass this node instead of this thread)
   auto* const lock = std::exchange(dest_, nullptr);
-  auto* const qnode = QNodeHolder::GetQNode(qid_);
+  auto* const qnode = QNodeHolder::GetQNode(ctx_.qid);
   auto* next_node = qnode->next.load(kAcquire);
   if (!next_node) {  // this is the tail node
     auto cur = lock->LockWord().load(kRelaxed);
-    while (((cur & kQIDMask) >> kQIDShift) == qid_) {
+    while (((cur & kQIDMask) >> kQIDShift) == ctx_.qid) {
       if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
-        lock->UnlockSIX(qid_);
-        return SGuard{lock, qid_, ver_};
+        lock->UnlockSIX(ctx_.qid);
+        return SGuard{lock, ctx_.qid, ctx_.ver};
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
@@ -263,8 +263,8 @@ OMCSLock::SIXGuard::DowngradeToS() noexcept  //
   }
 
   next_node->lock_state.fetch_add(kSLock, kRelaxed);
-  lock->UnlockSIX(qid_);
-  return SGuard{lock, qid_, ver_};
+  lock->UnlockSIX(ctx_.qid);
+  return SGuard{lock, ctx_.qid, ctx_.ver};
 }
 
 /*############################################################################*

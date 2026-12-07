@@ -26,6 +26,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/unique_guard.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -43,6 +44,17 @@ namespace dbgroup::lock
  */
 class PessimisticLock
 {
+  /*##########################################################################*
+   * Type aliases
+   *##########################################################################*/
+
+  using SMode = component::SMode;
+  using SIXMode = component::SIXMode;
+  using XMode = component::XMode;
+  using SGuardBase = component::UniqueGuard<PessimisticLock, SMode>;
+  using SIXGuardBase = component::UniqueGuard<PessimisticLock, SIXMode>;
+  using XGuardBase = component::UniqueGuard<PessimisticLock, XMode>;
+
  public:
   /*##########################################################################*
    * Public type declarations
@@ -125,7 +137,7 @@ class PessimisticLock
    * Public type definitions
    *##########################################################################*/
 
-  class SGuard
+  class SGuard : public SGuardBase
   {
    public:
     /*########################################################################*
@@ -139,71 +151,12 @@ class PessimisticLock
      */
     constexpr explicit SGuard(  //
         PessimisticLock* const dest) noexcept
-        : dest_{dest}
+        : SGuardBase{dest}
     {
     }
-
-    SGuard(const SGuard&) = delete;
-
-    constexpr SGuard(  //
-        SGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-    {
-    }
-
-    auto operator=(const SGuard&) -> SGuard& = delete;
-
-    auto
-    operator=(                  //
-        SGuard&& rhs) noexcept  //
-        -> SGuard&
-    {
-      if (dest_) {
-        dest_->UnlockS();
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SGuard()
-    {
-      if (dest_) {
-        dest_->UnlockS();
-      }
-    }
-
-    /*########################################################################*
-     * Public APIs
-     *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    PessimisticLock* dest_{};
   };
 
-  class SIXGuard
+  class SIXGuard : public SIXGuardBase
   {
    public:
     /*########################################################################*
@@ -217,60 +170,13 @@ class PessimisticLock
      */
     constexpr explicit SIXGuard(  //
         PessimisticLock* const dest) noexcept
-        : dest_{dest}
+        : SIXGuardBase{dest}
     {
-    }
-
-    SIXGuard(const SIXGuard&) = delete;
-
-    constexpr SIXGuard(  //
-        SIXGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-    {
-    }
-
-    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
-
-    auto
-    operator=(                    //
-        SIXGuard&& rhs) noexcept  //
-        -> SIXGuard&
-    {
-      if (dest_) {
-        dest_->UnlockSIX();
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SIXGuard()
-    {
-      if (dest_) {
-        dest_->UnlockSIX();
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @brief Upgrade this lock to an X lock.
@@ -318,17 +224,9 @@ class PessimisticLock
       assert((ret & kXMask) == kSIXLock);
       return SGuard{std::exchange(dest_, nullptr)};
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    PessimisticLock* dest_{};
   };
 
-  class XGuard
+  class XGuard : public XGuardBase
   {
    public:
     /*########################################################################*
@@ -342,60 +240,13 @@ class PessimisticLock
      */
     constexpr explicit XGuard(  //
         PessimisticLock* const dest) noexcept
-        : dest_{dest}
+        : XGuardBase{dest}
     {
-    }
-
-    XGuard(const XGuard&) = delete;
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-    {
-    }
-
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    auto
-    operator=(                  //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&
-    {
-      if (dest_) {
-        dest_->UnlockX();
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~XGuard()
-    {
-      if (dest_) {
-        dest_->UnlockX();
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @brief Downgrade this lock to an SIX lock.
@@ -439,17 +290,16 @@ class PessimisticLock
       assert(ret == kXLock);
       return SGuard{std::exchange(dest_, nullptr)};
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    PessimisticLock* dest_{};
   };
 
  private:
+  /*##########################################################################*
+   * Friend classes
+   *##########################################################################*/
+
+  template <class, class, class>
+  friend class component::UniqueGuard;
+
   /*##########################################################################*
    * Internal APIs
    *##########################################################################*/
@@ -464,6 +314,28 @@ class PessimisticLock
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @brief Release a lock held by a guard.
+   *
+   * @tparam Mode A tag for representing the mode of a held lock.
+   * @tparam Context A class of additional states for unlocking.
+   * @param ctx Additional states held by the guard.
+   */
+  template <class Mode, class Context>
+  void
+  Unlock(  //
+      [[maybe_unused]] const Context& ctx) noexcept
+  {
+    if constexpr (std::is_same_v<Mode, SMode>) {
+      UnlockS();
+    } else if constexpr (std::is_same_v<Mode, SIXMode>) {
+      UnlockSIX();
+    } else {
+      static_assert(std::is_same_v<Mode, XMode>);
+      UnlockX();
+    }
   }
 
   /**

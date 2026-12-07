@@ -325,28 +325,28 @@ MCSLock::SIXGuard::DowngradeToS() noexcept  //
   // the SIX lock as usual (i.e., the predecessor's last shared lock holder
   // may pass this node instead of this thread)
   auto* const lock = std::exchange(dest_, nullptr);
-  const auto this_ptr = reinterpret_cast<uint64_t>(qnode_);
-  auto next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
+  const auto this_ptr = reinterpret_cast<uint64_t>(ctx_.qnode);
+  auto next_ptr = ctx_.qnode->LockWord().load(kAcquire) & kPtrMask;
   if (next_ptr == kNull) {  // this is the tail node
     auto cur = lock->LockWord().load(kRelaxed);
     while ((cur & kPtrMask) == this_ptr) {
       if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
-        lock->UnlockSIX(qnode_);
-        return SGuard{lock, qnode_};
+        lock->UnlockSIX(ctx_.qnode);
+        return SGuard{lock, ctx_.qnode};
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
 
     while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
+      next_ptr = ctx_.qnode->LockWord().load(kAcquire) & kPtrMask;
       if (next_ptr) break;
       CPP_UTILITY_SPINLOCK_HINT
     }
   }
 
   reinterpret_cast<MCSLock*>(next_ptr)->LockWord().fetch_add(kSLock, kRelaxed);
-  lock->UnlockSIX(qnode_);
-  return SGuard{lock, qnode_};
+  lock->UnlockSIX(ctx_.qnode);
+  return SGuard{lock, ctx_.qnode};
 }
 
 }  // namespace dbgroup::lock

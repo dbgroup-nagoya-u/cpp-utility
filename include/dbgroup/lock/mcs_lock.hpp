@@ -26,6 +26,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/unique_guard.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -48,6 +49,17 @@ namespace dbgroup::lock
  */
 class MCSLock
 {
+  /*##########################################################################*
+   * Type aliases
+   *##########################################################################*/
+
+  using SMode = component::SMode;
+  using SIXMode = component::SIXMode;
+  using XMode = component::XMode;
+  using SGuardBase = component::UniqueGuard<MCSLock, SMode, component::QNodeRef<MCSLock>>;
+  using SIXGuardBase = component::UniqueGuard<MCSLock, SIXMode, component::QNodeRef<MCSLock>>;
+  using XGuardBase = component::UniqueGuard<MCSLock, XMode, component::QNodeRef<MCSLock>>;
+
  public:
   /*##########################################################################*
    * Public type declarations
@@ -134,7 +146,7 @@ class MCSLock
    * Public type definitions
    *##########################################################################*/
 
-  class SGuard
+  class SGuard : public SGuardBase
   {
    public:
     /*########################################################################*
@@ -147,80 +159,15 @@ class MCSLock
      * @param dest The address of a target lock.
      * @param qnode The corresponding queue node for unlocking.
      */
-    constexpr SGuard(  //
+    constexpr explicit SGuard(  //
         MCSLock* const dest,
         MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
+        : SGuardBase{dest, qnode}
     {
     }
-
-    SGuard(const SGuard&) = delete;
-
-    constexpr SGuard(  //
-        SGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const SGuard&) -> SGuard& = delete;
-
-    auto
-    operator=(                  //
-        SGuard&& rhs) noexcept  //
-        -> SGuard&
-    {
-      if (dest_) {
-        dest_->UnlockS(qnode_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qnode_ = rhs.qnode_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SGuard()
-    {
-      if (dest_) {
-        dest_->UnlockS(qnode_);
-      }
-    }
-
-    /*########################################################################*
-     * Public APIs
-     *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
   };
 
-  class SIXGuard
+  class SIXGuard : public SIXGuardBase
   {
    public:
     /*########################################################################*
@@ -233,66 +180,16 @@ class MCSLock
      * @param dest The address of a target lock.
      * @param qnode The corresponding queue node for unlocking.
      */
-    constexpr SIXGuard(  //
+    constexpr explicit SIXGuard(  //
         MCSLock* const dest,
         MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
+        : SIXGuardBase{dest, qnode}
     {
-    }
-
-    SIXGuard(const SIXGuard&) = delete;
-
-    constexpr SIXGuard(  //
-        SIXGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
-
-    auto
-    operator=(                    //
-        SIXGuard&& rhs) noexcept  //
-        -> SIXGuard&
-    {
-      if (dest_) {
-        dest_->UnlockSIX(qnode_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qnode_ = rhs.qnode_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SIXGuard()
-    {
-      if (dest_) {
-        dest_->UnlockSIX(qnode_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @brief Upgrade this lock to an X lock.
@@ -310,11 +207,11 @@ class MCSLock
         return XGuard{};
       }
 
-      while (qnode_->LockWord().load(kAcquire) & kSMask) {
+      while (ctx_.qnode->LockWord().load(kAcquire) & kSMask) {
         // wait for shared lock holders to release their locks
         CPP_UTILITY_SPINLOCK_HINT
       }
-      return XGuard{std::exchange(dest_, nullptr), qnode_};
+      return XGuard{std::exchange(dest_, nullptr), ctx_.qnode};
     }
 
     /**
@@ -327,20 +224,9 @@ class MCSLock
     [[nodiscard]]
     auto DowngradeToS() noexcept  //
         -> SGuard;
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
   };
 
-  class XGuard
+  class XGuard : public XGuardBase
   {
    public:
     /*########################################################################*
@@ -353,66 +239,16 @@ class MCSLock
      * @param dest The address of a target lock.
      * @param qnode The corresponding queue node for unlocking.
      */
-    constexpr XGuard(  //
+    constexpr explicit XGuard(  //
         MCSLock* const dest,
         MCSLock* const qnode) noexcept
-        : dest_{dest}
-        , qnode_{qnode}
+        : XGuardBase{dest, qnode}
     {
-    }
-
-    XGuard(const XGuard&) = delete;
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qnode_{obj.qnode_}
-    {
-    }
-
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    auto
-    operator=(                  //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&
-    {
-      if (dest_) {
-        dest_->UnlockX(qnode_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qnode_ = rhs.qnode_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~XGuard()
-    {
-      if (dest_) {
-        dest_->UnlockX(qnode_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @brief Downgrade this lock to an SIX lock.
@@ -428,7 +264,7 @@ class MCSLock
     DowngradeToSIX() noexcept  //
         -> SIXGuard
     {
-      return SIXGuard{std::exchange(dest_, nullptr), qnode_};
+      return SIXGuard{std::exchange(dest_, nullptr), ctx_.qnode};
     }
 
     /**
@@ -445,20 +281,16 @@ class MCSLock
     {
       return DowngradeToSIX().DowngradeToS();
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    MCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    MCSLock* qnode_{};
   };
 
  private:
+  /*##########################################################################*
+   * Friend classes
+   *##########################################################################*/
+
+  template <class, class, class>
+  friend class component::UniqueGuard;
+
   /*##########################################################################*
    * Internal APIs
    *##########################################################################*/
@@ -473,6 +305,28 @@ class MCSLock
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @brief Release a lock held by a guard.
+   *
+   * @tparam Mode A tag for representing the mode of a held lock.
+   * @tparam Context A class of additional states for unlocking.
+   * @param ctx Additional states held by the guard.
+   */
+  template <class Mode, class Context>
+  void
+  Unlock(  //
+      [[maybe_unused]] const Context& ctx) noexcept
+  {
+    if constexpr (std::is_same_v<Mode, SMode>) {
+      UnlockS(ctx.qnode);
+    } else if constexpr (std::is_same_v<Mode, SIXMode>) {
+      UnlockSIX(ctx.qnode);
+    } else {
+      static_assert(std::is_same_v<Mode, XMode>);
+      UnlockX(ctx.qnode);
+    }
   }
 
   /**

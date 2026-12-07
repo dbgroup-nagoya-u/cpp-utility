@@ -28,6 +28,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/unique_guard.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -46,6 +47,17 @@ namespace dbgroup::lock
  */
 class OptimisticLock
 {
+  /*##########################################################################*
+   * Type aliases
+   *##########################################################################*/
+
+  using SMode = component::SMode;
+  using SIXMode = component::SIXMode;
+  using XMode = component::XMode;
+  using SGuardBase = component::UniqueGuard<OptimisticLock, SMode, component::Version>;
+  using SIXGuardBase = component::UniqueGuard<OptimisticLock, SIXMode, component::Version>;
+  using XGuardBase = component::UniqueGuard<OptimisticLock, XMode, component::XVersions>;
+
  public:
   /*##########################################################################*
    * Public type declarations
@@ -160,7 +172,7 @@ class OptimisticLock
    * Public type definitions
    *##########################################################################*/
 
-  class SGuard
+  class SGuard : public SGuardBase
   {
    public:
     /*########################################################################*
@@ -176,63 +188,13 @@ class OptimisticLock
     constexpr explicit SGuard(  //
         OptimisticLock* const dest,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , ver_{ver}
+        : SGuardBase{dest, ver}
     {
-    }
-
-    SGuard(const SGuard&) = delete;
-
-    constexpr SGuard(  //
-        SGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , ver_{obj.ver_}
-    {
-    }
-
-    auto operator=(const SGuard&) -> SGuard& = delete;
-
-    auto
-    operator=(                  //
-        SGuard&& rhs) noexcept  //
-        -> SGuard&
-    {
-      if (dest_) {
-        dest_->UnlockS();
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      ver_ = rhs.ver_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SGuard()
-    {
-      if (dest_) {
-        dest_->UnlockS();
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -242,22 +204,11 @@ class OptimisticLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return ver_;
+      return ctx_.ver;
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OptimisticLock* dest_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t ver_{};
   };
 
-  class SIXGuard
+  class SIXGuard : public SIXGuardBase
   {
    public:
     /*########################################################################*
@@ -273,63 +224,13 @@ class OptimisticLock
     constexpr explicit SIXGuard(  //
         OptimisticLock* const dest,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , ver_{ver}
+        : SIXGuardBase{dest, ver}
     {
-    }
-
-    SIXGuard(const SIXGuard&) = delete;
-
-    constexpr SIXGuard(  //
-        SIXGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , ver_{obj.ver_}
-    {
-    }
-
-    auto operator=(const SIXGuard&) -> SIXGuard& = delete;
-
-    auto
-    operator=(                    //
-        SIXGuard&& rhs) noexcept  //
-        -> SIXGuard&
-    {
-      if (dest_) {
-        dest_->UnlockSIX();
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      ver_ = rhs.ver_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~SIXGuard()
-    {
-      if (dest_) {
-        dest_->UnlockSIX();
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -339,7 +240,7 @@ class OptimisticLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return ver_;
+      return ctx_.ver;
     }
 
     /**
@@ -365,8 +266,8 @@ class OptimisticLock
         cur = dest_->LockWord().load(kAcquire);
       }
       std::atomic_thread_fence(kRelease);  // make the X bit visible before writes
-      assert(static_cast<uint32_t>(cur) == ver_);
-      return XGuard{std::exchange(dest_, nullptr), ver_};
+      assert(static_cast<uint32_t>(cur) == ctx_.ver);
+      return XGuard{std::exchange(dest_, nullptr), ctx_.ver};
     }
 
     /**
@@ -388,22 +289,11 @@ class OptimisticLock
       // SIX locks do not modify data, so this does not need to publish anything
       [[maybe_unused]] const auto ret = dest_->LockWord().fetch_sub(kSIXLock - kSLock, kRelaxed);
       assert((ret & kXMask) == kSIXLock);
-      return SGuard{std::exchange(dest_, nullptr), ver_};
+      return SGuard{std::exchange(dest_, nullptr), ctx_.ver};
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OptimisticLock* dest_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t ver_{};
   };
 
-  class XGuard
+  class XGuard : public XGuardBase
   {
    public:
     /*########################################################################*
@@ -416,69 +306,16 @@ class OptimisticLock
      * @param dest The address of a target lock.
      * @param ver The current version.
      */
-    constexpr XGuard(  //
+    constexpr explicit XGuard(  //
         OptimisticLock* const dest,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , old_ver_{ver}
-        , new_ver_{ver + 1U}
+        : XGuardBase{dest, ver, ver + 1U}
     {
-    }
-
-    XGuard(const XGuard&) = delete;
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , old_ver_{obj.old_ver_}
-        , new_ver_{obj.new_ver_}
-    {
-    }
-
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    auto
-    operator=(                  //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&
-    {
-      if (dest_) {
-        dest_->UnlockX(new_ver_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      old_ver_ = rhs.old_ver_;
-      new_ver_ = rhs.new_ver_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~XGuard()
-    {
-      if (dest_) {
-        dest_->UnlockX(new_ver_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -488,7 +325,7 @@ class OptimisticLock
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return old_ver_;
+      return ctx_.old_ver;
     }
 
     /**
@@ -504,7 +341,7 @@ class OptimisticLock
     SetVersion(  //
         const uint32_t ver) noexcept
     {
-      new_ver_ = ver;
+      ctx_.new_ver = ver;
     }
 
     /**
@@ -521,7 +358,7 @@ class OptimisticLock
     constexpr void
     ResetVersion() noexcept
     {
-      new_ver_ = old_ver_;
+      ctx_.new_ver = ctx_.old_ver;
     }
 
     /**
@@ -541,8 +378,8 @@ class OptimisticLock
       }
 
       assert((dest_->LockWord().load(kRelaxed) & kAllLockMask) == kXLock);
-      dest_->LockWord().store(kSIXLock | new_ver_, kRelease);
-      return SIXGuard{std::exchange(dest_, nullptr), new_ver_};
+      dest_->LockWord().store(kSIXLock | ctx_.new_ver, kRelease);
+      return SIXGuard{std::exchange(dest_, nullptr), ctx_.new_ver};
     }
 
     /**
@@ -562,23 +399,9 @@ class OptimisticLock
       }
 
       assert((dest_->LockWord().load(kRelaxed) & kAllLockMask) == kXLock);
-      dest_->LockWord().store(kSLock | new_ver_, kRelease);
-      return SGuard{std::exchange(dest_, nullptr), new_ver_};
+      dest_->LockWord().store(kSLock | ctx_.new_ver, kRelease);
+      return SGuard{std::exchange(dest_, nullptr), ctx_.new_ver};
     }
-
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OptimisticLock* dest_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t old_ver_{};
-
-    /// @brief A version when failing verification.
-    uint32_t new_ver_{};
   };
 
   class OptGuard
@@ -811,6 +634,13 @@ class OptimisticLock
 
  private:
   /*##########################################################################*
+   * Friend classes
+   *##########################################################################*/
+
+  template <class, class, class>
+  friend class component::UniqueGuard;
+
+  /*##########################################################################*
    * Internal APIs
    *##########################################################################*/
 
@@ -824,6 +654,28 @@ class OptimisticLock
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @brief Release a lock held by a guard.
+   *
+   * @tparam Mode A tag for representing the mode of a held lock.
+   * @tparam Context A class of additional states for unlocking.
+   * @param ctx Additional states held by the guard.
+   */
+  template <class Mode, class Context>
+  void
+  Unlock(  //
+      [[maybe_unused]] const Context& ctx) noexcept
+  {
+    if constexpr (std::is_same_v<Mode, SMode>) {
+      UnlockS();
+    } else if constexpr (std::is_same_v<Mode, SIXMode>) {
+      UnlockSIX();
+    } else {
+      static_assert(std::is_same_v<Mode, XMode>);
+      UnlockX(ctx.new_ver);
+    }
   }
 
   /**
