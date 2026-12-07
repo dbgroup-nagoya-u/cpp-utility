@@ -348,7 +348,7 @@ class OptiQL
       uint64_t cur{};
       while (true) {
         std::atomic_thread_fence(kAcquire);
-        cur = dest_->LockWord().load(kRelaxed);
+        cur = dest_->LockWord().load(kAcquire);
         if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
           break;  // released or opportunistically readable
         }

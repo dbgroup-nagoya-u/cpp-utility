@@ -711,7 +711,7 @@ class OMCSLock
       std::atomic_thread_fence(kAcquire);
       uint64_t cur;
       while (true) {
-        cur = dest_->LockWord().load(kRelaxed);
+        cur = dest_->LockWord().load(kAcquire);
         if ((cur & kXLock) == 0) [[likely]] {
           break;
         }
@@ -749,7 +749,7 @@ class OMCSLock
       // verify using the optimistic read procedure
       const auto expected = ver_;
       std::atomic_thread_fence(kAcquire);
-      const auto cur = dest_->LockWord().load(kRelaxed);
+      const auto cur = dest_->LockWord().load(kAcquire);
       ver_ = static_cast<uint32_t>(cur);
       return ((ver_ ^ expected) & mask) == 0 && (cur & kXLock) == 0;
     }
