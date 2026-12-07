@@ -30,7 +30,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -282,25 +281,6 @@ class BinaryKeys
   /// @brief The lengths of keys.
   std::vector<uint16_t> lens_{};
 };
-
-/*############################################################################*
- * Internal utilities
- *############################################################################*/
-
-/**
- * @brief Throw `std::invalid_argument` with a given message.
- *
- * @param msg An error message.
- * @throws std::invalid_argument Always.
- * @note This function is not inlined so that callers keep only comparisons
- * and branches in their hot paths.
- */
-[[noreturn]] [[gnu::cold]] [[gnu::noinline]] inline void
-ThrowInvalidArgument(  //
-    const char* msg)
-{
-  throw std::invalid_argument{msg};
-}
 
 /*############################################################################*
  * Global utilities

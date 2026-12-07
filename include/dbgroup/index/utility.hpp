@@ -25,6 +25,9 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -536,6 +539,16 @@ template <class T>
 using ReadOnly = std::conditional_t<IsVarLenData<T>(), const WOPtr<T>*, T>;
 
 /**
+ * @brief A key for range scans: a key, its length, and a flag for indicating
+ * that the key is included in a range (i.e., `kClosed`), or `std::nullopt`
+ * for an unbounded range.
+ *
+ * @tparam Key A key class.
+ */
+template <class Key>
+using ScanKey = std::optional<std::tuple<Key, size_t, bool>>;
+
+/**
  * @brief A function for merging a payload with a given payload or delta.
  *
  * The arguments are the current payload and its length, a given payload or
@@ -609,6 +622,139 @@ struct PayloadBuf {  // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-memb
   /// @brief The length of a stored payload.
   uint32_t len{};
 };
+
+/*############################################################################*
+ * Global utilities for verifying arguments
+ *############################################################################*/
+
+/**
+ * @brief Throw `std::invalid_argument` with a given message.
+ *
+ * @param msg An error message.
+ * @throws std::invalid_argument Always.
+ * @note This function is not inlined so that callers keep only comparisons
+ * and branches in their hot paths, which promotes inlining verifiers.
+ */
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] inline void
+ThrowInvalidArgument(  //
+    const char* msg)
+{
+  throw std::invalid_argument{msg};
+}
+
+/**
+ * @tparam T A class of keys or payloads.
+ * @tparam kMaxVarSize The maximum length of variable-length data.
+ * @return The maximum length of the data: `kMaxVarSize` for variable-length
+ * data and `sizeof(T)` otherwise.
+ */
+template <class T, size_t kMaxVarSize>
+constexpr auto
+MaxSize() noexcept  //
+    -> size_t
+{
+  return IsVarLenData<T>() ? kMaxVarSize : sizeof(T);
+}
+
+/**
+ * @brief Check whether a given key length is valid.
+ *
+ * Variable-length keys must have from one to `kMaxVarKeySize` bytes, and
+ * fixed-length keys must have just `sizeof(Key)` bytes.
+ *
+ * @tparam Key A key class.
+ * @tparam kMaxVarKeySize The maximum length of variable-length keys.
+ * @param key_len The length of a target key.
+ * @throws std::invalid_argument if the key length is invalid.
+ */
+template <class Key, size_t kMaxVarKeySize>
+constexpr void
+VerifyKeyLength(  //
+    const size_t key_len)
+{
+  if constexpr (IsVarLenData<Key>()) {
+    if (key_len == 0 || key_len > kMaxVarKeySize) [[unlikely]] {
+      ThrowInvalidArgument("The key length must be in [1, kMaxVarKeySize].");
+    }
+  } else {
+    if (key_len != sizeof(Key)) [[unlikely]] {
+      ThrowInvalidArgument("The key length must be equal to sizeof(Key).");
+    }
+  }
+}
+
+/**
+ * @brief Check whether a given payload length is valid.
+ *
+ * Variable-length payloads must have at most `kMaxVarPaySize` bytes, and
+ * fixed-length payloads must have just `sizeof(Payload)` bytes.
+ *
+ * @tparam Payload A payload class.
+ * @tparam kMaxVarPaySize The maximum length of variable-length payloads.
+ * @param pay_len The length of a target payload.
+ * @throws std::invalid_argument if the payload length is invalid.
+ */
+template <class Payload, size_t kMaxVarPaySize>
+constexpr void
+VerifyPayloadLength(  //
+    const size_t pay_len)
+{
+  if constexpr (IsVarLenData<Payload>()) {
+    if (pay_len > kMaxVarPaySize) [[unlikely]] {
+      ThrowInvalidArgument("The payload length must be in [0, kMaxVarPaySize].");
+    }
+  } else {
+    if (pay_len != sizeof(Payload)) [[unlikely]] {
+      ThrowInvalidArgument("The payload length must be equal to sizeof(Payload).");
+    }
+  }
+}
+
+/**
+ * @brief Check whether given scan keys have valid lengths.
+ *
+ * @tparam Key A key class.
+ * @tparam kMaxVarKeySize The maximum length of variable-length keys.
+ * @param begin_key A begin key of a range scan (if it exists).
+ * @param end_key An end key of a range scan (if it exists).
+ * @throws std::invalid_argument if the length of a given key is invalid.
+ */
+template <class Key, size_t kMaxVarKeySize>
+constexpr void
+VerifyScanKeys(  //
+    const ScanKey<Key>& begin_key,
+    const ScanKey<Key>& end_key)
+{
+  if (begin_key) {
+    VerifyKeyLength<Key, kMaxVarKeySize>(std::get<1>(*begin_key));
+  }
+  if (end_key) {
+    VerifyKeyLength<Key, kMaxVarKeySize>(std::get<1>(*end_key));
+  }
+}
+
+/**
+ * @brief Verify a garbage collector shared with other indexes.
+ *
+ * @tparam GC A class of garbage collectors.
+ * @param gc A garbage collector shared with other indexes.
+ * @return The verified garbage collector.
+ * @throws std::invalid_argument if the garbage collector is `nullptr`.
+ * @note Indexes can call this function in their member initializer lists to
+ * verify a garbage collector before using it.
+ */
+template <class GC>
+[[nodiscard]]
+auto
+VerifyGC(                    //
+    std::shared_ptr<GC> gc)  //
+    -> std::shared_ptr<GC>
+{
+  if (!gc) [[unlikely]] {
+    ThrowInvalidArgument("The garbage collector must not be nullptr.");
+  }
+  return gc;
+}
 
 }  // namespace dbgroup::index
 
