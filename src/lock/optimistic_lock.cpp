@@ -139,7 +139,7 @@ OptimisticLock::OptGuard::TryLockSIX(  //
     -> SIXGuard
 {
   if (has_lock_) [[unlikely]] {
-    dest_->LockWord().fetch_sub(kSLock, kRelease);
+    dest_->UnlockS();
     has_lock_ = false;
   }
 
@@ -168,7 +168,7 @@ OptimisticLock::OptGuard::TryLockX(  //
     -> XGuard
 {
   if (has_lock_) [[unlikely]] {
-    dest_->LockWord().fetch_sub(kSLock, kRelease);
+    dest_->UnlockS();
     has_lock_ = false;
   }
 
