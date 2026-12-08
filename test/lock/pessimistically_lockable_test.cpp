@@ -356,6 +356,18 @@ TYPED_TEST(  //
 }
 
 /*----------------------------------------------------------------------------*
+ * Thread exit tests
+ *----------------------------------------------------------------------------*/
+
+// locks in thread-local destructors must work after releasing the caches
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockAfterReleasingThreadLocalCachesSucceed)
+{
+  this->VerifyLockAfterReleasingThreadLocalCaches();
+}
+
+/*----------------------------------------------------------------------------*
  * Multi-thread tests
  *----------------------------------------------------------------------------*/
 

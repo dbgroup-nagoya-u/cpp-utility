@@ -278,6 +278,59 @@ class LockFixture : public ::testing::Test
   }
 
   /**
+   * @brief Verify that locks work in thread-local destructors that run after
+   * releasing the thread-local caches of queue nodes (or their IDs).
+   *
+   */
+  void
+  VerifyLockAfterReleasingThreadLocalCaches()
+    requires PessimisticallyLockable<Lock>
+  {
+    // a thread-local object whose destructor runs after releasing the caches
+    struct LockAtExit {
+      LockAtExit(  //
+          Lock* const target,
+          std::atomic_bool* const done_flag)
+          : lock{target}
+          , done{done_flag}
+      {
+      }
+
+      LockAtExit(const LockAtExit&) = delete;
+      LockAtExit(LockAtExit&&) = delete;
+      auto operator=(const LockAtExit&) -> LockAtExit& = delete;
+      auto operator=(LockAtExit&&) -> LockAtExit& = delete;
+
+      ~LockAtExit()
+      {
+        {
+          [[maybe_unused]] const auto s_guard = lock->LockS();
+        }
+        {
+          [[maybe_unused]] const auto six_guard = lock->LockSIX();
+        }
+        {
+          [[maybe_unused]] const auto x_guard = lock->LockX();
+        }
+        done->store(true, std::memory_order_relaxed);
+      }
+
+      Lock* lock{};
+      std::atomic_bool* done{};
+    };
+
+    std::atomic_bool done{false};
+    std::thread{[this, &done] {
+      thread_local const LockAtExit obj{&lock_, &done};  // constructed before the caches
+      [[maybe_unused]] const auto x_guard = lock_.LockX();
+    }}.join();
+    EXPECT_TRUE(done.load(std::memory_order_relaxed));
+
+    RunInAnotherThread([this] { return GetLock(kXLock); }, kExpectSucceed);
+    t_.join();
+  }
+
+  /**
    * @brief Try to get a lock while a downgraded SIX lock is held.
    *
    * @param lock_type A lock type to be acquired.
@@ -708,10 +761,13 @@ class LockFixture : public ::testing::Test
   /**
    * @brief Verify concurrent optimistic reads never accept inconsistent data.
    *
+   * @tparam kFallback Fall back to an S lock at the first verification failure
+   * and read the data again.
    */
+  template <bool kFallback = false>
   void
   VerifyOptimisticReadsWithMultiThread()
-    requires OptimisticallyLockable<Lock>
+    requires OptimisticallyLockable<Lock> && (!kFallback || HybridLockable<Lock>)
   {
     constexpr size_t kWriterNum = kThreadNum < 2 ? 2 : kThreadNum;  // queued writers are needed
     constexpr size_t kReaderNum = 2;
@@ -725,9 +781,20 @@ class LockFixture : public ::testing::Test
       readers.emplace_back([&] {
         while (running.load(kRelaxed)) {
           auto opt_guard = lock_.GetVersion();
-          const auto lhs = first.load(kRelaxed);
-          const auto rhs = second.load(kRelaxed);
-          if (opt_guard.VerifyVersion() && lhs != rhs) {
+          auto lhs = first.load(kRelaxed);
+          auto rhs = second.load(kRelaxed);
+          bool verified{};
+          if constexpr (kFallback) {
+            if (!opt_guard.VerifyVersion(kNoMask, 0)) {
+              // read again with the fallback S lock (if acquired)
+              lhs = first.load(kRelaxed);
+              rhs = second.load(kRelaxed);
+            }
+            verified = opt_guard.VerifyVersion(kNoMask, 0);
+          } else {
+            verified = opt_guard.VerifyVersion();
+          }
+          if (verified && lhs != rhs) {
             inconsistent.fetch_add(1, kRelaxed);
           }
         }
@@ -888,6 +955,90 @@ class LockFixture : public ::testing::Test
         opt_guard = std::move(alias);
       }
       {  // the S lock must be released only once
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+      p.set_value(!verified);
+    }}.detach();
+
+    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    EXPECT_TRUE(f.get());
+    delete lock;
+  }
+
+  /**
+   * @brief Verify that move assignment to an optimistic guard releases its
+   * fallback S lock.
+   *
+   * @note The optimistic guard falls back to an S lock while another thread
+   * holds an SIX lock. If the S lock is not released, the final X lock blocks
+   * the procedure forever, so a lock instance is leaked on purpose.
+   */
+  static void
+  VerifyMoveAssignmentAfterFallback()
+    requires HybridLockable<Lock>
+  {
+    auto* const lock = new Lock{};  // leaked if the following procedure is blocked
+    std::promise<bool> p{};
+    auto f = p.get_future();
+    std::thread{[lock, p = std::move(p)]() mutable {
+      auto opt_guard = lock->GetVersion();
+      {  // change the version
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+
+      std::thread holder{[lock] {
+        [[maybe_unused]] const auto six_guard = lock->LockSIX();
+        std::this_thread::sleep_for(kWaitTimeMill);
+      }};
+      std::this_thread::sleep_for(kWaitTimeMill / 5);
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+      holder.join();
+
+      opt_guard = lock->GetVersion();  // the S lock must be released
+      const auto reverified = opt_guard.VerifyVersion();
+      {
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+      p.set_value(!verified && reverified);
+    }}.detach();
+
+    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    EXPECT_TRUE(f.get());
+    delete lock;
+  }
+
+  /**
+   * @brief Verify that an optimistic guard does not acquire an S lock when
+   * falling back while other threads hold S locks.
+   *
+   * @note S lock holders prevent the version from changing, so the guard can
+   * continue with optimistic reads. If the guard acquires an S lock and leaks
+   * it, the final X lock blocks the procedure forever, so a lock instance is
+   * leaked on purpose.
+   */
+  static void
+  VerifyFallbackWithSLockHolders()
+    requires HybridLockable<Lock>
+  {
+    auto* const lock = new Lock{};  // leaked if the following procedure is blocked
+    std::promise<bool> p{};
+    auto f = p.get_future();
+    std::thread{[lock, p = std::move(p)]() mutable {
+      auto opt_guard = lock->GetVersion();
+      {  // change the version
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+
+      std::thread holder{[lock] {
+        [[maybe_unused]] const auto s_guard = lock->LockS();
+        std::this_thread::sleep_for(kWaitTimeMill);
+      }};
+      std::this_thread::sleep_for(kWaitTimeMill / 5);
+      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // try to fall back
+      holder.join();
+
+      // the guard does not hold an S lock, so an X lock must be acquired
+      {
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
       p.set_value(!verified);

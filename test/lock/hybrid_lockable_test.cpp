@@ -175,6 +175,24 @@ TYPED_TEST(  //
   TestFixture::VerifySelfMoveAssignmentAfterFallback();
 }
 
+// the optimistic guard falls back to an S lock, and moving another guard to it
+// must release the S lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    MoveAssignOptGuardToFallbackGuardReleaseSLock)
+{
+  TestFixture::VerifyMoveAssignmentAfterFallback();
+}
+
+// S lock holders keep the version, so the optimistic guard need not hold an S
+// lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithSLockHoldersNotHoldSLock)
+{
+  TestFixture::VerifyFallbackWithSLockHolders();
+}
+
 // the optimistic guard falls back to an S lock, and trying to lock must reuse
 // or release it
 TYPED_TEST(  //
@@ -354,6 +372,17 @@ TYPED_TEST(  //
     EXPECT_EQ(s_guard.GetVersion(), ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
+}
+
+/*----------------------------------------------------------------------------*
+ * Multi-thread tests
+ *----------------------------------------------------------------------------*/
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithFallbackAndMultiThreadNeverAcceptInconsistentData)
+{
+  this->template VerifyOptimisticReadsWithMultiThread<true>();
 }
 
 }  // namespace dbgroup::lock::test
