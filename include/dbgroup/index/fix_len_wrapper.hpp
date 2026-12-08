@@ -21,7 +21,6 @@
 #include <concepts>
 #include <cstddef>
 #include <optional>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -48,7 +47,6 @@ class FixLenWrapper
   using Key = typename Index::KeyType;
   using Payload = typename Index::PayloadType;
   using PayloadBuf = typename Index::PayloadBuf;
-  using ScanKey = std::optional<std::tuple<Key, size_t, bool>>;
 
  public:
   /*##########################################################################*
@@ -117,8 +115,8 @@ class FixLenWrapper
    */
   auto
   Scan(  //
-      const ScanKey& begin_key = std::nullopt,
-      const ScanKey& end_key = std::nullopt)
+      const ScanKey<Key>& begin_key = std::nullopt,
+      const ScanKey<Key>& end_key = std::nullopt)
     requires HasScanMethod<Index, Key, Payload>
   {
     return index_.Scan(begin_key, end_key);
@@ -133,8 +131,8 @@ class FixLenWrapper
    */
   auto
   ScanBackward(  //
-      const ScanKey& begin_key = std::nullopt,
-      const ScanKey& end_key = std::nullopt)
+      const ScanKey<Key>& begin_key = std::nullopt,
+      const ScanKey<Key>& end_key = std::nullopt)
     requires HasScanBackwardMethod<Index, Key, Payload>
   {
     return index_.ScanBackward(begin_key, end_key);
