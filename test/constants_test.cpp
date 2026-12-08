@@ -57,6 +57,30 @@ TEST(  //
 
 TEST(  //
     ConstantsTest,
+    RoundingOnVirtualPagesReturnNearestPageBoundaries)
+{
+  for (const uint64_t addr : {0UL, 1UL, kVMPageSize - 1, kVMPageSize, kVMPageSize + 1,
+                              3 * kVMPageSize - 1, 3 * kVMPageSize}) {
+    const auto floor = FloorOnVirtualPages(addr);
+    EXPECT_EQ(floor % kVMPageSize, 0) << "addr=" << addr;
+    EXPECT_LE(floor, addr) << "addr=" << addr;
+    EXPECT_LT(addr - floor, kVMPageSize) << "addr=" << addr;
+
+    const auto ceil = CeilOnVirtualPages(addr);
+    EXPECT_EQ(ceil % kVMPageSize, 0) << "addr=" << addr;
+    EXPECT_GE(ceil, addr) << "addr=" << addr;
+    EXPECT_LT(ceil - addr, kVMPageSize) << "addr=" << addr;
+  }
+
+  // aligned addresses are not changed
+  EXPECT_EQ(FloorOnVirtualPages(kVMPageSize), kVMPageSize);
+  EXPECT_EQ(CeilOnVirtualPages(kVMPageSize), kVMPageSize);
+  EXPECT_EQ(FloorOnVirtualPages(kVMPageSize + 1), kVMPageSize);
+  EXPECT_EQ(CeilOnVirtualPages(kVMPageSize + 1), 2 * kVMPageSize);
+}
+
+TEST(  //
+    ConstantsTest,
     ShiftAddrKeepsConstness)
 {
   // the constness of addresses is kept
