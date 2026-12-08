@@ -55,7 +55,14 @@ constexpr bool kExpectSucceed = true;
 constexpr bool kExpectFail = false;
 constexpr size_t kThreadNumForLockS = 1E2;
 constexpr size_t kWriteNumPerThread = 1E5;
+/// @brief Time to wait for procedures expected to be blocked.
 constexpr std::chrono::milliseconds kWaitTimeMill{100};
+
+/// @brief Time limit for procedures expected to finish without blocking.
+constexpr auto kTimeLimitForSuccess = kWaitTimeMill * 10;
+
+/// @brief Time limit for detecting deadlocks.
+constexpr auto kTimeLimitForDeadlock = kWaitTimeMill * 100;
 
 /// @brief A version bit used for verifying bitmasks.
 constexpr uint32_t kMaskedBit = 0b10U;
@@ -186,12 +193,10 @@ class LockFixture : public ::testing::Test
                      },
                      std::move(p)};
 
-    // after short sleep, give up on waiting the procedure
-    const auto rc = f.wait_for(kWaitTimeMill);
     if (expect_success) {
-      EXPECT_EQ(rc, std::future_status::ready);
-    } else {
-      EXPECT_EQ(rc, std::future_status::timeout);
+      EXPECT_EQ(f.wait_for(kTimeLimitForSuccess), std::future_status::ready);
+    } else {  // after short sleep, give up on waiting the procedure
+      EXPECT_EQ(f.wait_for(kWaitTimeMill), std::future_status::timeout);
     }
   }
 
@@ -829,6 +834,44 @@ class LockFixture : public ::testing::Test
    *##########################################################################*/
 
   /**
+   * @brief Run a given procedure while another thread holds a lock.
+   *
+   * @param lock A target lock.
+   * @param lock_type A lock type held by another thread (`kSLock` or
+   * `kSIXLock`).
+   * @param func A procedure to be run after the lock is acquired.
+   * @note Falling back to an S lock may wait for the preceding SIX lock (e.g.,
+   * in OMCS locks), so the holder releases an SIX lock after `kWaitTimeMill`
+   * even if the procedure has not finished. An S lock is released only after
+   * the procedure finishes.
+   */
+  template <class Func>
+  static void
+  RunWithLockHolder(  //
+      Lock* const lock,
+      const LockType lock_type,
+      const Func& func)
+  {
+    std::promise<void> locked{};
+    std::promise<void> finished{};
+    std::thread holder{[lock, lock_type, &locked, f = finished.get_future()] {
+      if (lock_type == kSLock) {
+        [[maybe_unused]] const auto s_guard = lock->LockS();
+        locked.set_value();
+        f.wait();
+      } else {
+        [[maybe_unused]] const auto six_guard = lock->LockSIX();
+        locked.set_value();
+        static_cast<void>(f.wait_for(kWaitTimeMill));
+      }
+    }};
+    locked.get_future().wait();
+    func();
+    finished.set_value();
+    holder.join();
+  }
+
+  /**
    * @brief Verify that an S lock acquired by falling back from optimistic reads
    * is released by the next verification.
    *
@@ -852,13 +895,10 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
-      std::thread holder{[lock] {
-        [[maybe_unused]] const auto six_guard = lock->LockSIX();
-        std::this_thread::sleep_for(kWaitTimeMill);
-      }};
-      std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
-      holder.join();
+      bool verified{};
+      RunWithLockHolder(lock, kSIXLock, [&] {
+        verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+      });
 
       // the S lock must be released by the next verification
       bool released{};
@@ -873,7 +913,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified && released);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
@@ -899,13 +939,10 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
-      std::thread holder{[lock] {
-        [[maybe_unused]] const auto six_guard = lock->LockSIX();
-        std::this_thread::sleep_for(kWaitTimeMill);
-      }};
-      std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 1);  // retry once
-      holder.join();
+      bool verified{};
+      RunWithLockHolder(lock, kSIXLock, [&] {
+        verified = opt_guard.VerifyVersion(kNoMask, 1);  // retry once
+      });
 
       // the guard does not hold an S lock, so an X lock must be acquired
       {
@@ -914,7 +951,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
@@ -943,13 +980,9 @@ class LockFixture : public ::testing::Test
           [[maybe_unused]] const auto x_guard = lock->LockX();
         }
 
-        std::thread holder{[lock] {
-          [[maybe_unused]] const auto six_guard = lock->LockSIX();
-          std::this_thread::sleep_for(kWaitTimeMill);
-        }};
-        std::this_thread::sleep_for(kWaitTimeMill / 5);
-        verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
-        holder.join();
+        RunWithLockHolder(lock, kSIXLock, [&] {
+          verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+        });
 
         auto& alias = opt_guard;  // avoid warnings for self-move
         opt_guard = std::move(alias);
@@ -960,7 +993,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
@@ -986,13 +1019,10 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
-      std::thread holder{[lock] {
-        [[maybe_unused]] const auto six_guard = lock->LockSIX();
-        std::this_thread::sleep_for(kWaitTimeMill);
-      }};
-      std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
-      holder.join();
+      bool verified{};
+      RunWithLockHolder(lock, kSIXLock, [&] {
+        verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+      });
 
       opt_guard = lock->GetVersion();  // the S lock must be released
       const auto reverified = opt_guard.VerifyVersion();
@@ -1002,7 +1032,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified && reverified);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
@@ -1029,13 +1059,10 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
-      std::thread holder{[lock] {
-        [[maybe_unused]] const auto s_guard = lock->LockS();
-        std::this_thread::sleep_for(kWaitTimeMill);
-      }};
-      std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // try to fall back
-      holder.join();
+      bool verified{};
+      RunWithLockHolder(lock, kSLock, [&] {
+        verified = opt_guard.VerifyVersion(kNoMask, 0);  // try to fall back
+      });
 
       // the guard does not hold an S lock, so an X lock must be acquired
       {
@@ -1044,7 +1071,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
@@ -1072,13 +1099,10 @@ class LockFixture : public ::testing::Test
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
 
-      std::thread holder{[lock] {
-        [[maybe_unused]] const auto six_guard = lock->LockSIX();
-        std::this_thread::sleep_for(kWaitTimeMill);
-      }};
-      std::this_thread::sleep_for(kWaitTimeMill / 5);
-      const auto verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
-      holder.join();
+      bool verified{};
+      RunWithLockHolder(lock, kSIXLock, [&] {
+        verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+      });
 
       // the guard has the current version, so trying to lock must succeed
       bool locked{};
@@ -1102,7 +1126,7 @@ class LockFixture : public ::testing::Test
       p.set_value(!verified && locked);
     }}.detach();
 
-    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    ASSERT_EQ(f.wait_for(kTimeLimitForDeadlock), std::future_status::ready);
     EXPECT_TRUE(f.get());
     delete lock;
   }
