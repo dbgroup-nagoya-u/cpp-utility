@@ -42,6 +42,8 @@ namespace dbgroup::index
 /**
  * @brief Compare binary keys as CString. The end of every key must be '\\0'.
  *
+ * @note A null pointer is regarded as the smallest key (i.e., less than any
+ * string including an empty one).
  */
 struct CompareAsCString {
   /**
@@ -56,8 +58,8 @@ struct CompareAsCString {
       const void* const rhs) const noexcept  //
       -> bool
   {
-    if (!lhs) return false;
-    if (!rhs) return true;
+    if (!rhs) return false;
+    if (!lhs) return true;
     return std::strcmp(static_cast<const char*>(lhs), static_cast<const char*>(rhs)) < 0;
   }
 };

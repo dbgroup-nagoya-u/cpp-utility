@@ -349,6 +349,35 @@ TYPED_TEST(  //
 }
 
 /*----------------------------------------------------------------------------*
+ * C-string comparators
+ *----------------------------------------------------------------------------*/
+
+TEST(  //
+    CompareAsCStringTest,
+    StringsAreComparedInLexicographicalOrder)
+{
+  constexpr CompareAsCString kComp{};
+  EXPECT_TRUE(kComp("abc", "abd"));
+  EXPECT_FALSE(kComp("abd", "abc"));
+  EXPECT_FALSE(kComp("abc", "abc"));
+  EXPECT_TRUE(kComp("ab", "abc"));  // prefixes precede longer strings
+  EXPECT_TRUE(kComp("", "a"));
+  EXPECT_FALSE(kComp("", ""));
+}
+
+TEST(  //
+    CompareAsCStringTest,
+    NullIsLessThanAnyStrings)
+{
+  constexpr CompareAsCString kComp{};
+  EXPECT_TRUE(kComp(nullptr, "abc"));
+  EXPECT_TRUE(kComp(nullptr, ""));
+  EXPECT_FALSE(kComp("abc", nullptr));
+  EXPECT_FALSE(kComp("", nullptr));
+  EXPECT_FALSE(kComp(nullptr, nullptr));
+}
+
+/*----------------------------------------------------------------------------*
  * Arrays
  *----------------------------------------------------------------------------*/
 
