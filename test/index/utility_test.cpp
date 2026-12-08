@@ -87,7 +87,7 @@ static_assert(std::is_same_v<decltype(ParseEntry(std::declval<const Pair&>())),
 static_assert(std::is_same_v<decltype(ParseKey(std::declval<const Pair&>())),
                              std::pair<const uint64_t&, size_t>>);
 static_assert(std::is_same_v<decltype(ParsePayload(std::declval<const Pair&>())),
-                             std::tuple<const LargePayload&, size_t>>);
+                             std::pair<const LargePayload&, size_t>>);
 
 // parsers accept lvalue entries
 static_assert(CanParseEntry<Pair&> && CanParseEntry<const Pair&>);

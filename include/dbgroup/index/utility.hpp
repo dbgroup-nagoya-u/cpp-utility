@@ -210,21 +210,8 @@ ParseKey(                         //
     const Entry& entry) noexcept  //
     -> std::pair<const std::tuple_element_t<0, Entry>&, size_t>
 {
-  using Key = std::tuple_element_t<0, Entry>;
-
-  constexpr auto kTupleSize = std::tuple_size_v<Entry>;
-  static_assert(2 <= kTupleSize && kTupleSize <= 4);
-
-  if constexpr (kTupleSize == 4) {
-    const auto& [key, payload, key_len, pay_len] = entry;
-    return {key, key_len};
-  } else if constexpr (kTupleSize == 3) {
-    const auto& [key, payload, key_len] = entry;
-    return {key, key_len};
-  } else {
-    const auto& [key, payload] = entry;
-    return {key, sizeof(Key)};
-  }
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  return {key, key_len};
 }
 
 template <class Entry>
@@ -244,23 +231,10 @@ template <class Entry>
 constexpr auto
 ParsePayload(                     //
     const Entry& entry) noexcept  //
-    -> std::tuple<const std::tuple_element_t<1, Entry>&, size_t>
+    -> std::pair<const std::tuple_element_t<1, Entry>&, size_t>
 {
-  using Payload = std::tuple_element_t<1, Entry>;
-
-  constexpr auto kTupleSize = std::tuple_size_v<Entry>;
-  static_assert(2 <= kTupleSize && kTupleSize <= 4);
-
-  if constexpr (kTupleSize == 4) {
-    const auto& [key, payload, key_len, pay_len] = entry;
-    return {payload, pay_len};
-  } else if constexpr (kTupleSize == 3) {
-    const auto& [key, payload, key_len] = entry;
-    return {payload, sizeof(Payload)};
-  } else {
-    const auto& [key, payload] = entry;
-    return {payload, sizeof(Payload)};
-  }
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  return {payload, pay_len};
 }
 
 template <class Entry>
