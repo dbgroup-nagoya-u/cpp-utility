@@ -109,11 +109,8 @@ OMCSLock::AcquireSIX(  //
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
     // the acquire load also makes the following load read the latest version
-    SpinWithYield(
-        [](const std::atomic_uint64_t* state) noexcept -> bool {
-          return (state->load(kAcquire) & kIXLock) == 0;
-        },
-        &(qnode->lock_state));
+    const auto* const state = &(qnode->lock_state);
+    SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
     cur = LockWord().load(kAcquire);
   }
 
@@ -201,13 +198,12 @@ OMCSLock::WaitSLock(         //
   auto qid = (cur & kQIDMask) >> kQIDShift;
   auto* const qnode = QNodeHolder::GetQNode(qid);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    SpinWithYield(
-        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t qid) noexcept -> bool {
-          if (((*cur & kQIDMask) >> kQIDShift) != qid || (*cur & kIXLock) == 0) return true;
-          *cur = lock.load(kAcquire);
-          return false;
-        },
-        LockWord(), &cur, qid);
+    const auto lock = LockWord();
+    SpinWithYield([&]() noexcept -> bool {
+      if (((cur & kQIDMask) >> kQIDShift) != qid || (cur & kIXLock) == 0) return true;
+      cur = lock.load(kAcquire);
+      return false;
+    });
     if (((cur & kQIDMask) >> kQIDShift) != qid) {
       QNode* next_ptr;
       while (true) {  // wait until successor fills in its next field
@@ -216,11 +212,8 @@ OMCSLock::WaitSLock(         //
         CPP_UTILITY_SPINLOCK_HINT
       }
 
-      SpinWithYield(
-          [](const std::atomic_uint64_t* state) noexcept -> bool {
-            return (state->load(kAcquire) & kIXLock) == 0;
-          },
-          &(next_ptr->lock_state));
+      const auto* const state = &(next_ptr->lock_state);
+      SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
       cur = LockWord().load(kAcquire);
     }
   }

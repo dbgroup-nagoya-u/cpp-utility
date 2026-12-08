@@ -38,13 +38,12 @@ OptimisticLock::LockS() noexcept  //
     -> SGuard
 {
   uint64_t cur{};
-  SpinWithYield(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-        *cur = lock.load(kRelaxed);
-        return (*cur & kXLock) == kNoLocks
-               && lock.compare_exchange_weak(*cur, *cur + kSLock, kAcquire, kRelaxed);
-      },
-      LockWord(), &cur);
+  const auto lock = LockWord();
+  SpinWithYield([&]() noexcept -> bool {
+    cur = lock.load(kRelaxed);
+    return (cur & kXLock) == kNoLocks
+           && lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed);
+  });
   return SGuard{this, static_cast<uint32_t>(cur)};
 }
 
@@ -53,13 +52,12 @@ OptimisticLock::LockSIX() noexcept  //
     -> SIXGuard
 {
   uint64_t cur{};
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-        *cur = lock.load(kRelaxed);
-        return (*cur & kXMask) == kNoLocks
-               && lock.compare_exchange_weak(*cur, *cur | kSIXLock, kAcquire, kRelaxed);
-      },
-      LockWord(), &cur);
+  const auto lock = LockWord();
+  SpinWithBackoff([&]() noexcept -> bool {
+    cur = lock.load(kRelaxed);
+    return (cur & kXMask) == kNoLocks
+           && lock.compare_exchange_weak(cur, cur | kSIXLock, kAcquire, kRelaxed);
+  });
   return SIXGuard{this, static_cast<uint32_t>(cur)};
 }
 
@@ -68,13 +66,12 @@ OptimisticLock::LockX() noexcept  //
     -> XGuard
 {
   uint64_t cur{};
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-        *cur = lock.load(kRelaxed);
-        return (*cur & kXMask) == kNoLocks
-               && lock.compare_exchange_weak(*cur, *cur | kXLock, kAcquire, kRelaxed);
-      },
-      LockWord(), &cur);
+  const auto lock = LockWord();
+  SpinWithBackoff([&]() noexcept -> bool {
+    cur = lock.load(kRelaxed);
+    return (cur & kXMask) == kNoLocks
+           && lock.compare_exchange_weak(cur, cur | kXLock, kAcquire, kRelaxed);
+  });
 
   while (cur & kSMask) {
     CPP_UTILITY_SPINLOCK_HINT
@@ -91,18 +88,18 @@ OptimisticLock::LockX() noexcept  //
 void
 OptimisticLock::OptGuard::FallBackToSLock() noexcept
 {
-  uint64_t cur;
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur, bool* has_lock) noexcept -> bool {
-        *cur = lock.load(kAcquire);
-        while ((*cur & kXLock) == kNoLocks) {
-          if (*cur & kSMask) return true;  // another thread has fallen back
-          *has_lock = lock.compare_exchange_weak(*cur, *cur + kSLock, kAcquire, kAcquire);
-          if (*has_lock) return true;
-        }
-        return false;  // wait for the X lock to be released
-      },
-      dest_->LockWord(), &cur, &has_lock_);
+  uint64_t cur{};
+  const auto lock = dest_->LockWord();
+  auto& has_lock = has_lock_;
+  SpinWithBackoff([&]() noexcept -> bool {
+    cur = lock.load(kAcquire);
+    while ((cur & kXLock) == kNoLocks) {
+      if (cur & kSMask) return true;  // another thread has fallen back
+      has_lock = lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kAcquire);
+      if (has_lock) return true;
+    }
+    return false;  // wait for the X lock to be released
+  });
   ver_ = static_cast<uint32_t>(cur);
   retry_num_ = 0;
 }
@@ -117,18 +114,17 @@ OptimisticLock::OptGuard::TryLockS(  //
     return SGuard{std::exchange(dest_, nullptr), ver_};
   }
 
-  uint32_t cur_ver;
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected,
-         uint32_t mask) noexcept -> bool {
-        std::atomic_thread_fence(kAcquire);
-        auto cur = lock.load(kAcquire);
-        *ver = static_cast<uint32_t>(cur);
-        return ((*ver ^ expected) & mask)
-               || ((cur & kXLock) == kNoLocks
-                   && lock.compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed));
-      },
-      dest_->LockWord(), &cur_ver, ver_, mask);
+  uint32_t cur_ver{};
+  const auto lock = dest_->LockWord();
+  const auto expected = ver_;
+  SpinWithBackoff([&]() noexcept -> bool {
+    std::atomic_thread_fence(kAcquire);
+    auto cur = lock.load(kAcquire);
+    cur_ver = static_cast<uint32_t>(cur);
+    return ((cur_ver ^ expected) & mask)
+           || ((cur & kXLock) == kNoLocks
+               && lock.compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed));
+  });
 
   if ((ver_ ^ cur_ver) & mask) {
     ver_ = cur_ver;
@@ -147,18 +143,17 @@ OptimisticLock::OptGuard::TryLockSIX(  //
     has_lock_ = false;
   }
 
-  uint32_t cur_ver;
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint32_t* ver, uint32_t expected,
-         uint32_t mask) noexcept -> bool {
-        std::atomic_thread_fence(kAcquire);
-        auto cur = lock.load(kAcquire);
-        *ver = static_cast<uint32_t>(cur);
-        return ((*ver ^ expected) & mask)
-               || ((cur & kXMask) == kNoLocks
-                   && lock.compare_exchange_weak(cur, cur | kSIXLock, kRelaxed, kRelaxed));
-      },
-      dest_->LockWord(), &cur_ver, ver_, mask);
+  uint32_t cur_ver{};
+  const auto lock = dest_->LockWord();
+  const auto expected = ver_;
+  SpinWithBackoff([&]() noexcept -> bool {
+    std::atomic_thread_fence(kAcquire);
+    auto cur = lock.load(kAcquire);
+    cur_ver = static_cast<uint32_t>(cur);
+    return ((cur_ver ^ expected) & mask)
+           || ((cur & kXMask) == kNoLocks
+               && lock.compare_exchange_weak(cur, cur | kSIXLock, kRelaxed, kRelaxed));
+  });
 
   if ((ver_ ^ cur_ver) & mask) {
     ver_ = cur_ver;
@@ -178,16 +173,15 @@ OptimisticLock::OptGuard::TryLockX(  //
   }
 
   uint64_t cur{};
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur,  //
-         const uint32_t expected, const uint32_t mask) noexcept -> bool {
-        std::atomic_thread_fence(kAcquire);
-        *cur = lock.load(kAcquire);
-        return ((static_cast<uint32_t>(*cur) ^ expected) & mask)
-               || ((*cur & kXMask) == kNoLocks
-                   && lock.compare_exchange_weak(*cur, *cur | kXLock, kAcquire, kRelaxed));
-      },
-      dest_->LockWord(), &cur, ver_, mask);
+  const auto lock = dest_->LockWord();
+  const auto expected = ver_;
+  SpinWithBackoff([&]() noexcept -> bool {
+    std::atomic_thread_fence(kAcquire);
+    cur = lock.load(kAcquire);
+    return ((static_cast<uint32_t>(cur) ^ expected) & mask)
+           || ((cur & kXMask) == kNoLocks
+               && lock.compare_exchange_weak(cur, cur | kXLock, kAcquire, kRelaxed));
+  });
 
   const auto cur_ver = static_cast<uint32_t>(cur);
   if ((ver_ ^ cur_ver) & mask) {
