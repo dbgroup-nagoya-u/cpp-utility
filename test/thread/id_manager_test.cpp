@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -140,6 +141,32 @@ TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
 {  //
   ReserveAllThreadIDs();
   ReserveAllThreadIDs();
+}
+
+TEST_F(IDManagerFixture, GetThreadIDWithoutFreeIDsThrowRangeError)
+{
+  IDManager::SetMaxThreadNum(1);
+
+  // reserve the only thread ID in another thread
+  std::promise<void> reserved{};
+  std::promise<void> released{};
+  std::thread holder{[&reserved, f = released.get_future()] {
+    static_cast<void>(IDManager::GetThreadID());
+    reserved.set_value();
+    f.wait();
+  }};
+  reserved.get_future().wait();
+
+  std::thread{[] {
+    EXPECT_THROW(static_cast<void>(IDManager::GetThreadID()), std::range_error);
+  }}.join();
+
+  released.set_value();
+  holder.join();
+  std::thread{[] {  // the failed thread does not affect later assignments
+    EXPECT_EQ(IDManager::GetThreadID(), 0);
+  }}
+      .join();
 }
 
 TEST_F(IDManagerFixture, GetThreadIDAfterReleasingIDThrowLogicError)
