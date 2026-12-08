@@ -134,9 +134,12 @@ class UniqueGuard
       UniqueGuard&& rhs) noexcept  //
       -> UniqueGuard&
   {
+    // take over the lock before releasing the current one for self-assignment
+    auto* const dest = std::exchange(rhs.dest_, nullptr);
+    const auto ctx = rhs.ctx_;
     Release();
-    dest_ = std::exchange(rhs.dest_, nullptr);
-    ctx_ = rhs.ctx_;
+    dest_ = dest;
+    ctx_ = ctx;
     return *this;
   }
 

@@ -264,6 +264,27 @@ TYPED_TEST(  //
 
 TYPED_TEST(  //
     PessimisticLockFixture,
+    MoveAssignSGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kSLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    MoveAssignSIXGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kSIXLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    MoveAssignXGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kXLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
     UpgradeToXWithEmptyGuardReturnEmptyGuard)
 {
   typename TypeParam::SIXGuard six_guard{};

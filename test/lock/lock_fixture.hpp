@@ -256,6 +256,28 @@ class LockFixture : public ::testing::Test
   }
 
   /**
+   * @brief Verify that self-move assignment of a guard keeps its lock and
+   * releases it only once.
+   *
+   * @param lock_type A lock type to be acquired.
+   */
+  void
+  VerifySelfMoveAssignment(  //
+      const LockType lock_type)
+    requires PessimisticallyLockable<Lock>
+  {
+    {
+      auto guard = GetLock(lock_type);
+      auto& alias = guard;  // avoid warnings for self-move
+      guard = std::move(alias);
+      RunInAnotherThread([this] { return GetLock(kXLock); }, kExpectFail);
+    }
+    t_.join();
+    RunInAnotherThread([this] { return GetLock(kXLock); }, kExpectSucceed);
+    t_.join();
+  }
+
+  /**
    * @brief Try to get a lock while a downgraded SIX lock is held.
    *
    * @param lock_type A lock type to be acquired.
@@ -820,6 +842,52 @@ class LockFixture : public ::testing::Test
 
       // the guard does not hold an S lock, so an X lock must be acquired
       {
+        [[maybe_unused]] const auto x_guard = lock->LockX();
+      }
+      p.set_value(!verified);
+    }}.detach();
+
+    ASSERT_EQ(f.wait_for(kWaitTimeMill * 10), std::future_status::ready);
+    EXPECT_TRUE(f.get());
+    delete lock;
+  }
+
+  /**
+   * @brief Verify that self-move assignment of an optimistic guard keeps its
+   * fallback S lock and releases it only once.
+   *
+   * @note The optimistic guard falls back to an S lock while another thread
+   * holds an SIX lock. If the S lock is released twice, the corrupted lock
+   * state may block the final X lock forever, so a lock instance is leaked on
+   * purpose.
+   */
+  static void
+  VerifySelfMoveAssignmentAfterFallback()
+    requires HybridLockable<Lock>
+  {
+    auto* const lock = new Lock{};  // leaked if the following procedure is blocked
+    std::promise<bool> p{};
+    auto f = p.get_future();
+    std::thread{[lock, p = std::move(p)]() mutable {
+      bool verified{};
+      {
+        auto opt_guard = lock->GetVersion();
+        {  // change the version
+          [[maybe_unused]] const auto x_guard = lock->LockX();
+        }
+
+        std::thread holder{[lock] {
+          [[maybe_unused]] const auto six_guard = lock->LockSIX();
+          std::this_thread::sleep_for(kWaitTimeMill);
+        }};
+        std::this_thread::sleep_for(kWaitTimeMill / 5);
+        verified = opt_guard.VerifyVersion(kNoMask, 0);  // fall back to an S lock
+        holder.join();
+
+        auto& alias = opt_guard;  // avoid warnings for self-move
+        opt_guard = std::move(alias);
+      }
+      {  // the S lock must be released only once
         [[maybe_unused]] const auto x_guard = lock->LockX();
       }
       p.set_value(!verified);

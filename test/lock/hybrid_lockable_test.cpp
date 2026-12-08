@@ -166,6 +166,15 @@ TYPED_TEST(  //
   TestFixture::VerifyRetryBeforeFallback();
 }
 
+// the optimistic guard falls back to an S lock, and moving it to itself must
+// keep the S lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    MoveAssignOptGuardToItselfKeepFallbackSLock)
+{
+  TestFixture::VerifySelfMoveAssignmentAfterFallback();
+}
+
 // the optimistic guard falls back to an S lock, and trying to lock must reuse
 // or release it
 TYPED_TEST(  //

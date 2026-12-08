@@ -443,13 +443,16 @@ class OptimisticLock
         OptGuard&& rhs) noexcept  //
         -> OptGuard&
     {
+      // take over the lock before releasing the current one for self-assignment
+      auto* const dest = std::exchange(rhs.dest_, nullptr);
+      const auto has_lock = std::exchange(rhs.has_lock_, false);
       if (dest_ && has_lock_) [[unlikely]] {
         dest_->UnlockS();
       }
-      dest_ = std::exchange(rhs.dest_, nullptr);
+      dest_ = dest;
       ver_ = rhs.ver_;
       retry_num_ = rhs.retry_num_;
-      has_lock_ = std::exchange(rhs.has_lock_, false);
+      has_lock_ = has_lock;
       return *this;
     }
 

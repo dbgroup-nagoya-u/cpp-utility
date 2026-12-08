@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <memory>
 #include <thread>
+#include <utility>
 
 // external libraries
 #include <gtest/gtest.h>
@@ -123,6 +124,20 @@ class EpochManagerFixture : public ::testing::Test
     }
   }
 
+  void
+  MinEpochWithSelfMovedGuardNotExceedProtectedEpoch()
+  {
+    auto grd = epoch_manager_->CreateEpochGuard();
+    auto& alias = grd;  // avoid warnings for self-move
+    grd = std::move(alias);
+    // the guard has entered an epoch before the current one
+    const auto protected_epoch = --epoch_manager_->GetCurrentEpoch();
+    for (size_t i = 0; i < kLoopNum; ++i) {
+      EXPECT_LE(epoch_manager_->GetMinEpoch(), protected_epoch);
+      std::this_thread::sleep_for(kSleepTime);
+    }
+  }
+
   /*##########################################################################*
    * Internal member variables
    *##########################################################################*/
@@ -167,6 +182,13 @@ TYPED_TEST(               //
     MinEpochWithGuardNotExceedProtectedEpoch)
 {
   TestFixture::MinEpochWithGuardNotExceedProtectedEpoch();
+}
+
+TYPED_TEST(               //
+    EpochManagerFixture,  //
+    MinEpochWithSelfMovedGuardNotExceedProtectedEpoch)
+{
+  TestFixture::MinEpochWithSelfMovedGuardNotExceedProtectedEpoch();
 }
 
 }  // namespace dbgroup::thread::test
