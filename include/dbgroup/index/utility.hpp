@@ -21,6 +21,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -31,11 +32,6 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
-
-// external libraries
-#ifdef CPP_UTILITY_HAS_BYTESWAP
-#include <byteswap.h>
-#endif
 
 namespace dbgroup::index
 {
@@ -320,42 +316,22 @@ VerEQ(  //
  * @param v An unsigned integer value.
  * @return A byte swapped value.
  */
-template <class UInt>
-auto
+template <std::unsigned_integral UInt>
+constexpr auto
 ByteSwap(             //
     UInt v) noexcept  //
     -> UInt
 {
-  static_assert(                                             //
-      std::is_integral_v<UInt> && std::is_unsigned_v<UInt>,  //
-      "An unexpected type has been given.");
-  static_assert(                                                                         //
-      sizeof(UInt) == 1 || sizeof(UInt) == 2 || sizeof(UInt) == 4 || sizeof(UInt) == 8,  //
-      "An unexpected size of integers has been given.");
-
   if constexpr (sizeof(UInt) == 1) {
     return v;
-  }
-#ifdef CPP_UTILITY_HAS_BYTESWAP
-  else if constexpr (sizeof(UInt) == 2) {
-    return static_cast<UInt>(bswap_16(v));
+  } else if constexpr (sizeof(UInt) == 2) {
+    return static_cast<UInt>(__builtin_bswap16(v));
   } else if constexpr (sizeof(UInt) == 4) {
-    return static_cast<UInt>(bswap_32(v));
+    return static_cast<UInt>(__builtin_bswap32(v));
   } else {
-    return static_cast<UInt>(bswap_64(v));
+    static_assert(sizeof(UInt) == 8, "An unexpected size of integers has been given.");
+    return static_cast<UInt>(__builtin_bswap64(v));
   }
-#else   // NOLINTBEGIN
-  else if constexpr (sizeof(UInt) == 2) {
-    return static_cast<UInt>((v << 8U) | (v >> 8U));
-  } else if constexpr (sizeof(UInt) == 4) {
-    v = ((v & 0xff00ff00UL) >> 8U) | ((v & 0x00ff00ffUL) << 8U);
-    return (v >> 16U) | (v << 16U);
-  } else {
-    v = ((v & 0xff00ff00ff00ff00ULL) >> 8UL) | ((v & 0x00ff00ff00ff00ffULL) << 8UL);
-    v = ((v & 0xffff0000ffff0000ULL) >> 16UL) | ((v & 0x0000ffff0000ffffULL) << 16UL);
-    return (v >> 32UL) | (v << 32UL);
-  }
-#endif  // NOLINTEND
 }
 
 /**
