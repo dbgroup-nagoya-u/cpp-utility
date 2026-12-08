@@ -172,7 +172,7 @@ class BinaryKeys
    * @return The number of retained keys (including consumed ones).
    */
   [[nodiscard]]
-  constexpr auto
+  auto
   Size() const noexcept  //
       -> size_t
   {
@@ -184,7 +184,7 @@ class BinaryKeys
    * @return The binary key at the position.
    */
   [[nodiscard]]
-  constexpr auto
+  auto
   Get(                                  //
       const size_t pos) const noexcept  //
       -> const uint8_t*
@@ -197,7 +197,7 @@ class BinaryKeys
    * @return The length of the key at the position.
    */
   [[nodiscard]]
-  constexpr auto
+  auto
   GetLength(                            //
       const size_t pos) const noexcept  //
       -> size_t
