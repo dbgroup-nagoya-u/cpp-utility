@@ -142,6 +142,45 @@ TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
   ReserveAllThreadIDs();
 }
 
+TEST_F(IDManagerFixture, GetThreadIDAfterReleasingIDThrowLogicError)
+{
+  // a thread-local object whose destructor runs after the thread releases its ID
+  struct CallAtExit {
+    explicit CallAtExit(  //
+        bool* const threw_flag)
+        : threw{threw_flag}
+    {
+    }
+
+    CallAtExit(const CallAtExit&) = delete;
+    CallAtExit(CallAtExit&&) = delete;
+    auto operator=(const CallAtExit&) -> CallAtExit& = delete;
+    auto operator=(CallAtExit&&) -> CallAtExit& = delete;
+
+    ~CallAtExit()
+    {
+      try {
+        static_cast<void>(IDManager::GetThreadID());
+      } catch (const std::logic_error&) {
+        *threw = true;
+      } catch (...) {  // NOLINT(bugprone-empty-catch): report no exceptions
+      }
+    }
+
+    bool* threw{};
+  };
+
+  bool threw = false;
+  size_t id{};
+  std::thread{[&threw, &id] {
+    thread_local const CallAtExit obj{&threw};  // constructed before assigning an ID
+    id = IDManager::GetThreadID();
+  }}.join();
+
+  EXPECT_TRUE(threw);
+  EXPECT_FALSE(IDManager::IsReserved(id));  // the ID is not reassigned
+}
+
 TEST_F(IDManagerFixture, IsReservedShowsProperBoolValues)
 {
   std::mutex mtx{};

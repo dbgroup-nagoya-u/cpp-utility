@@ -45,6 +45,9 @@ static_assert(DBGROUP_MAX_THREAD_NUM <= kMaxThreadCapacity,
 /// @brief The maximum number of worker threads.
 std::atomic_size_t _max_thread_num{static_cast<size_t>(DBGROUP_MAX_THREAD_NUM)};  // NOLINT
 
+/// @brief A flag for indicating the current thread has released its ID at exit.
+thread_local bool _id_released = false;  // NOLINT
+
 }  // namespace
 
 /*############################################################################*
@@ -100,16 +103,17 @@ auto
 IDManager::AssignID()  //
     -> size_t
 {
+  if (_id_released) [[unlikely]] {
+    ThrowIDReleased();
+  }
+
   const auto n = GetMaxThreadNum();
   const auto retry_limit = 2 * n;
   auto id = std::hash<std::thread::id>{}(std::this_thread::get_id()) % n;
   auto loop_num = 0U;
   do {
     if (++loop_num > retry_limit) [[unlikely]] {
-      std::cerr << "[WARN] IDManager failed to assign a thread ID. To resolve "
-                   "this issue, increase the thread pool capacity by calling "
-                   "`IDManager::SetMaxThreadNum()` during process initialization.\n";
-      throw std::range_error{"IDManager: Too many threads was assigned."};
+      ThrowIDExhausted();
     }
     if (++id >= n) [[unlikely]] {
       id = 0;
@@ -118,6 +122,21 @@ IDManager::AssignID()  //
   GetHeartBeater().SetID(id);
   tls_id_ = id;
   return id;
+}
+
+void
+IDManager::ThrowIDReleased()
+{
+  throw std::logic_error{"IDManager: This thread has already released its ID at exit."};
+}
+
+void
+IDManager::ThrowIDExhausted()
+{
+  std::cerr << "[WARN] IDManager failed to assign a thread ID. To resolve "
+               "this issue, increase the thread pool capacity by calling "
+               "`IDManager::SetMaxThreadNum()` during process initialization.\n";
+  throw std::range_error{"IDManager: Too many threads was assigned."};
 }
 
 /*############################################################################*
@@ -130,7 +149,8 @@ IDManager::HeartBeater::~HeartBeater()
 
   // stop the heart beat before releasing the ID for other threads
   const auto id = *id_;
-  tls_id_ = kNoID;  // later calls in this thread (e.g., in destructors) reassign an ID
+  tls_id_ = kNoID;
+  _id_released = true;  // later calls in this thread (e.g., in destructors) throw
   id_.reset();
   _id_vec[id].store(false, kRelease);
 }

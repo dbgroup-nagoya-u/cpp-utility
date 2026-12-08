@@ -67,6 +67,9 @@ class IDManager
 
   /**
    * @return The unique thread ID in [0, `IDManager::GetMaxThreadNum()`).
+   * @throw std::range_error if all the thread IDs are reserved.
+   * @throw std::logic_error if this thread has released its ID at exit (e.g.,
+   * calls in thread-local destructors).
    */
   [[nodiscard]]
   static auto
@@ -201,9 +204,26 @@ class IDManager
    *
    * @return The thread ID of the current thread.
    * @throw std::range_error if all the thread IDs are reserved.
+   * @throw std::logic_error if this thread has released its ID at exit.
    */
   static auto AssignID()  //
       -> size_t;
+
+  /**
+   * @brief Throw an exception for calls after this thread has released its ID.
+   *
+   * @throw std::logic_error always.
+   */
+  [[noreturn]]
+  static void ThrowIDReleased();
+
+  /**
+   * @brief Throw an exception for failures in assigning thread IDs.
+   *
+   * @throw std::range_error always.
+   */
+  [[noreturn]]
+  static void ThrowIDExhausted();
 
   /*##########################################################################*
    * Internal member variables
