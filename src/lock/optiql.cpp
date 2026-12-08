@@ -134,10 +134,8 @@ OptiQL::UnlockX(  //
 
   // enable opportunistic read and replace the version (`old_ver` -> `new_ver`)
   LockWord().fetch_xor(kOPReadFlag | (old_ver ^ new_ver), kRelease);
-  while (true) {  // wait until successor fills in its next field
-    next_ptr = qnode->next.load(kAcquire);
-    if (next_ptr) break;
-    CPP_UTILITY_SPINLOCK_HINT
+  if (!next_ptr) {
+    next_ptr = component::WaitForSuccessor(qnode);
   }
   next_ptr->hold_lock.store(true, kRelease);
   tls_holder.ReleaseQID(qid);

@@ -195,11 +195,7 @@ MCSLock::LockS()  //
       return false;
     });
     if ((cur & kPtrMask) != ptr) {
-      while (true) {  // wait for the successor to fill its pointer
-        ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-        if (ptr) break;
-        CPP_UTILITY_SPINLOCK_HINT
-      }
+      ptr = qnode->WaitForSuccessor();
       const auto next = reinterpret_cast<MCSLock*>(ptr)->LockWord();
       SpinWithYield([&]() noexcept -> bool { return (next.load(kAcquire) & kIXLock) == 0; });
     }
@@ -253,12 +249,7 @@ MCSLock::UnlockS(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait for the successor to fill its pointer
-      next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = qnode->WaitForSuccessor();
   }
 
   auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
@@ -288,12 +279,7 @@ MCSLock::PassLock(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = qnode->WaitForSuccessor();
   }
 
   auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
@@ -329,12 +315,7 @@ MCSLock::SIXGuard::DowngradeToS() noexcept  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = ctx_.qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = ctx_.qnode->WaitForSuccessor();
   }
 
   reinterpret_cast<MCSLock*>(next_ptr)->LockWord().fetch_add(kSLock, kRelaxed);

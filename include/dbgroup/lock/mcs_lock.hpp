@@ -308,6 +308,23 @@ class MCSLock
   }
 
   /**
+   * @brief Wait until a successor fills in its pointer to this queue node.
+   *
+   * @return The pointer to the successor.
+   */
+  [[nodiscard]]
+  auto
+  WaitForSuccessor() const noexcept  //
+      -> uint64_t
+  {
+    while (true) {
+      const auto next_ptr = LockWord().load(kAcquire) & kPtrMask;
+      if (next_ptr) return next_ptr;
+      CPP_UTILITY_SPINLOCK_HINT
+    }
+  }
+
+  /**
    * @brief Release a lock held by a guard.
    *
    * @tparam Mode A tag for representing the mode of a held lock.

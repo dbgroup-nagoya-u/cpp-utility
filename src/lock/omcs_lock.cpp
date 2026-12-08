@@ -24,6 +24,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/queue_node_holder.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -142,12 +143,7 @@ OMCSLock::UnlockS(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_node = qnode->next.load(kAcquire);
-      if (next_node) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_node = component::WaitForSuccessor(qnode);
   }
 
   const auto old = next_node->lock_state.fetch_sub(kSLock, kAcqRel);
@@ -177,12 +173,7 @@ OMCSLock::PassLock(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode->next.load(kAcquire);
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = component::WaitForSuccessor(qnode);
   }
 
   if ((next_ptr->lock_state.fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
@@ -205,13 +196,7 @@ OMCSLock::WaitSLock(         //
       return false;
     });
     if (((cur & kQIDMask) >> kQIDShift) != qid) {
-      QNode* next_ptr;
-      while (true) {  // wait until successor fills in its next field
-        next_ptr = qnode->next.load(kAcquire);
-        if (next_ptr) break;
-        CPP_UTILITY_SPINLOCK_HINT
-      }
-
+      const auto* const next_ptr = component::WaitForSuccessor(qnode);
       const auto* const state = &(next_ptr->lock_state);
       SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
       cur = LockWord().load(kAcquire);
@@ -247,12 +232,7 @@ OMCSLock::SIXGuard::DowngradeToS() noexcept  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_node = qnode->next.load(kAcquire);
-      if (next_node) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_node = component::WaitForSuccessor(qnode);
   }
 
   next_node->lock_state.fetch_add(kSLock, kRelaxed);

@@ -26,6 +26,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock::component
 {
@@ -48,6 +49,26 @@ namespace dbgroup::lock::component
 auto ReserveID(                                       //
     std::span<std::atomic_uint64_t> bitmap) noexcept  //
     -> uint32_t;
+
+/**
+ * @brief Wait until a successor fills in the next field of a given queue node.
+ *
+ * @tparam QNode A class of queue nodes with an atomic pointer `next`.
+ * @param qnode A queue node to be linked by its successor.
+ * @return The successor.
+ */
+template <class QNode>
+auto
+WaitForSuccessor(                       //
+    const QNode* const qnode) noexcept  //
+    -> QNode*
+{
+  while (true) {
+    auto* const next = qnode->next.load(kAcquire);
+    if (next) return next;
+    CPP_UTILITY_SPINLOCK_HINT
+  }
+}
 
 /**
  * @brief A class for managing thread local QIDs.
