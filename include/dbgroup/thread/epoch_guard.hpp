@@ -63,10 +63,12 @@ class EpochGuard
       EpochGuard&& rhs) noexcept  //
       -> EpochGuard&
   {
+    // take over the epoch before leaving the current one for self-assignment
+    auto* const active = std::exchange(rhs.active_, nullptr);
     if (active_) {
       active_->store(false, kRelease);
     }
-    active_ = std::exchange(rhs.active_, nullptr);
+    active_ = active;
     return *this;
   }
 

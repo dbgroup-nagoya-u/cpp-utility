@@ -96,11 +96,8 @@ OptiQL::AcquireX(  //
     // wait until predecessor gives up the lock
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
-    SpinWithYield(
-        [](const std::atomic_bool* hold_lock) noexcept -> bool {
-          return hold_lock->load(kAcquire);
-        },
-        &(qnode->hold_lock));
+    const auto* const hold_lock = &(qnode->hold_lock);
+    SpinWithYield([&]() noexcept -> bool { return hold_lock->load(kAcquire); });
     // disable opportunistic read (the flag may have been cleared by successors)
     cur = LockWord().fetch_and(~kOPReadFlag, kAcquire);
   }
@@ -137,10 +134,8 @@ OptiQL::UnlockX(  //
 
   // enable opportunistic read and replace the version (`old_ver` -> `new_ver`)
   LockWord().fetch_xor(kOPReadFlag | (old_ver ^ new_ver), kRelease);
-  while (true) {  // wait until successor fills in its next field
-    next_ptr = qnode->next.load(kAcquire);
-    if (next_ptr) break;
-    CPP_UTILITY_SPINLOCK_HINT
+  if (!next_ptr) {
+    next_ptr = component::WaitForSuccessor(qnode);
   }
   next_ptr->hold_lock.store(true, kRelease);
   tls_holder.ReleaseQID(qid);

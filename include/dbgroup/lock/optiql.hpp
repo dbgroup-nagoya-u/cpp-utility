@@ -25,16 +25,32 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/unique_guard.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
 {
 /**
- * @brief A class for representing the MCS queue lock.
+ * @brief An optimistic queuing lock (OptiQL).
  *
+ * The 64-bit lock word consists of the following fields:
+ *
+ * | Bits   | Field   | Description                                    |
+ * |--------|---------|------------------------------------------------|
+ * | 63     | X       | A flag for exclusive locks held or requested.  |
+ * | 62     | OP      | An opportunistic read flag.                    |
+ * | 61..32 | Tail    | The ID of the tail queue node.                 |
+ * | 31..0  | Version | A version value for optimistic reads.          |
  */
 class OptiQL
 {
+  /*##########################################################################*
+   * Type aliases
+   *##########################################################################*/
+
+  using XMode = component::XMode;
+  using XGuardBase = component::UniqueGuard<OptiQL, XMode, component::QIDXVersions>;
+
  public:
   /*##########################################################################*
    * Public type declarations
@@ -124,7 +140,7 @@ class OptiQL
    * Public type definitions
    *##########################################################################*/
 
-  class XGuard
+  class XGuard : public XGuardBase
   {
    public:
     /*########################################################################*
@@ -138,73 +154,17 @@ class OptiQL
      * @param qid A queue node ID to be held.
      * @param ver The current version.
      */
-    constexpr XGuard(  //
+    constexpr explicit XGuard(  //
         OptiQL* const dest,
         const uint64_t qid,
         const uint32_t ver) noexcept
-        : dest_{dest}
-        , qid_{qid}
-        , old_ver_{ver}
-        , new_ver_{ver + 1U}
+        : XGuardBase{dest, qid, ver, ver + 1U}
     {
-    }
-
-    XGuard(const XGuard&) = delete;
-
-    constexpr XGuard(  //
-        XGuard&& obj) noexcept
-        : dest_{std::exchange(obj.dest_, nullptr)}
-        , qid_{obj.qid_}
-        , old_ver_{obj.old_ver_}
-        , new_ver_{obj.new_ver_}
-    {
-    }
-
-    auto operator=(const XGuard&) -> XGuard& = delete;
-
-    auto
-    operator=(                  //
-        XGuard&& rhs) noexcept  //
-        -> XGuard&
-    {
-      if (dest_) {
-        dest_->UnlockX(qid_, old_ver_, new_ver_);
-      }
-      dest_ = std::exchange(rhs.dest_, nullptr);
-      qid_ = rhs.qid_;
-      old_ver_ = rhs.old_ver_;
-      new_ver_ = rhs.new_ver_;
-      return *this;
-    }
-
-    /*########################################################################*
-     * Public destructors
-     *########################################################################*/
-
-    /**
-     * @brief Destroy this instance and release a lock if holding.
-     *
-     */
-    ~XGuard()
-    {
-      if (dest_) {
-        dest_->UnlockX(qid_, old_ver_, new_ver_);
-      }
     }
 
     /*########################################################################*
      * Public APIs
      *########################################################################*/
-
-    /**
-     * @retval true if this instance has the lock ownership.
-     * @retval false otherwise.
-     */
-    constexpr explicit
-    operator bool() const noexcept
-    {
-      return dest_;
-    }
 
     /**
      * @return The version when this guard was created.
@@ -214,7 +174,7 @@ class OptiQL
     GetVersion() const noexcept  //
         -> uint32_t
     {
-      return old_ver_;
+      return ctx_.old_ver;
     }
 
     /**
@@ -226,25 +186,25 @@ class OptiQL
     SetVersion(  //
         const uint32_t ver) noexcept
     {
-      new_ver_ = ver;
+      ctx_.new_ver = ver;
     }
 
-   private:
-    /*########################################################################*
-     * Internal member variables
-     *########################################################################*/
-
-    /// @brief The address of a target lock.
-    OptiQL* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    uint64_t qid_{};
-
-    /// @brief A version when creating this guard.
-    uint32_t old_ver_{};
-
-    /// @brief A version when failing verification.
-    uint32_t new_ver_{};
+    /**
+     * @brief Reset the version after unlocking to the version when this lock
+     * was acquired (i.e., the result of `GetVersion()`).
+     *
+     * Unlocking increments the version by default, so this function is useful
+     * when a writer gives up modifying the protected data (e.g., if it fails
+     * to acquire another lock), not to fail concurrent optimistic readers.
+     *
+     * @note The caller must guarantee that no data protected by this lock has
+     * been modified.
+     */
+    constexpr void
+    ResetVersion() noexcept
+    {
+      ctx_.new_ver = ctx_.old_ver;
+    }
   };
 
   class OptGuard
@@ -323,7 +283,7 @@ class OptiQL
       uint64_t cur{};
       while (true) {
         std::atomic_thread_fence(kAcquire);
-        cur = dest_->LockWord().load(kRelaxed);
+        cur = dest_->LockWord().load(kAcquire);
         if ((cur & kXAndOPReadMask) != kXLock) [[likely]] {
           break;  // released or opportunistically readable
         }
@@ -374,6 +334,13 @@ class OptiQL
 
  private:
   /*##########################################################################*
+   * Friend classes
+   *##########################################################################*/
+
+  template <class, class, class>
+  friend class component::UniqueGuard;
+
+  /*##########################################################################*
    * Internal APIs
    *##########################################################################*/
 
@@ -387,6 +354,22 @@ class OptiQL
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @brief Release a lock held by a guard.
+   *
+   * @tparam Mode A tag for representing the mode of a held lock.
+   * @tparam Context A class of additional states for unlocking.
+   * @param ctx Additional states held by the guard.
+   */
+  template <class Mode, class Context>
+  void
+  Unlock(  //
+      [[maybe_unused]] const Context& ctx) noexcept
+  {
+    static_assert(std::is_same_v<Mode, XMode>);
+    UnlockX(ctx.qid, ctx.old_ver, ctx.new_ver);
   }
 
   /**

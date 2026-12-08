@@ -93,18 +93,17 @@ ZipfDistribution<IntType>::UpdateCDF()
     return;
   }
 
-  // compute a base probability
-  auto base_prob = 0.0;
-  for (uint64_t i = 1; i <= bin_num; ++i) {
-    base_prob += 1.0 / std::pow(i, alpha_);
-  }
-  base_prob = 1.0 / base_prob;
-
-  // create a CDF according to Zipf's law
+  // accumulate unnormalized probabilities according to Zipf's law
   zipf_cdf_.reserve(bin_num);
-  zipf_cdf_.emplace_back(base_prob);
-  for (uint64_t i = 1; i < bin_num; ++i) {
-    zipf_cdf_.emplace_back(zipf_cdf_[i - 1] + base_prob / std::pow(i + 1, alpha_));
+  auto sum = 0.0;
+  for (uint64_t i = 1; i <= bin_num; ++i) {
+    sum += 1.0 / std::pow(i, alpha_);
+    zipf_cdf_.emplace_back(sum);
+  }
+
+  // normalize them into a CDF
+  for (auto& cdf : zipf_cdf_) {
+    cdf /= sum;
   }
   zipf_cdf_[bin_num - 1] = 1.0;
 }

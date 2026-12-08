@@ -79,7 +79,9 @@
     "ignore": false,
   },
   "cSpell.words": [
+    "bugprone",
     "bulkload",
+    "bulkloading",
     "byteswap",
     "Chlebus",
     "constexpr",
@@ -110,6 +112,7 @@
     "PACMMOD",
     "pthread",
     "PVLDB",
+    "QIDX",
     "qnode",
     "qnodes",
     "RELWITHDEBINFO",

@@ -188,24 +188,16 @@ MCSLock::LockS()  //
   ptr = cur & kPtrMask;
   qnode = reinterpret_cast<MCSLock*>(ptr);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    SpinWithYield(
-        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t ptr) noexcept -> bool {
-          if ((*cur & kPtrMask) != ptr || (*cur & kIXLock) == 0) return true;
-          *cur = lock.load(kAcquire);
-          return false;
-        },
-        LockWord(), &cur, ptr);
+    const auto lock = LockWord();
+    SpinWithYield([&]() noexcept -> bool {
+      if ((cur & kPtrMask) != ptr || (cur & kIXLock) == 0) return true;
+      cur = lock.load(kAcquire);
+      return false;
+    });
     if ((cur & kPtrMask) != ptr) {
-      while (true) {  // wait for the successor to fill its pointer
-        ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-        if (ptr) break;
-        CPP_UTILITY_SPINLOCK_HINT
-      }
-      SpinWithYield(
-          [](std::atomic_ref<uint64_t> next) noexcept -> bool {
-            return (next.load(kAcquire) & kIXLock) == 0;
-          },
-          reinterpret_cast<MCSLock*>(ptr)->LockWord());
+      ptr = qnode->WaitForSuccessor();
+      const auto next = reinterpret_cast<MCSLock*>(ptr)->LockWord();
+      SpinWithYield([&]() noexcept -> bool { return (next.load(kAcquire) & kIXLock) == 0; });
     }
   }
 end:
@@ -229,11 +221,8 @@ MCSLock::LockSIX()  //
   auto* const tail = reinterpret_cast<MCSLock*>(cur & kPtrMask);
   if (tail) {  // wait for the predecessor to release the lock
     tail->LockWord().fetch_add(new_tail & kPtrMask, kRelease);
-    SpinWithYield(
-        [](std::atomic_ref<uint64_t> qnode) noexcept -> bool {
-          return (qnode.load(kAcquire) & kIXLock) == 0;
-        },
-        qnode->LockWord());
+    const auto qnode_word = qnode->LockWord();
+    SpinWithYield([&]() noexcept -> bool { return (qnode_word.load(kAcquire) & kIXLock) == 0; });
   }
   return SIXGuard{this, qnode};
 }
@@ -260,12 +249,7 @@ MCSLock::UnlockS(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait for the successor to fill its pointer
-      next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = qnode->WaitForSuccessor();
   }
 
   auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
@@ -289,18 +273,13 @@ MCSLock::PassLock(  //
     while ((cur & kPtrMask) == this_ptr) {
       if (cur & kSMask) {  // the shared lock holders take over this node
         if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, kNull, kRelease, kRelaxed)) {
+      } else if (LockWord().compare_exchange_weak(cur, kNull, kAcqRel, kRelaxed)) {
         PushQNode(qnode);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = qnode->WaitForSuccessor();
   }
 
   auto* const next = reinterpret_cast<MCSLock*>(next_ptr);
@@ -325,28 +304,23 @@ MCSLock::SIXGuard::DowngradeToS() noexcept  //
   // the SIX lock as usual (i.e., the predecessor's last shared lock holder
   // may pass this node instead of this thread)
   auto* const lock = std::exchange(dest_, nullptr);
-  const auto this_ptr = reinterpret_cast<uint64_t>(qnode_);
-  auto next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
+  const auto this_ptr = reinterpret_cast<uint64_t>(ctx_.qnode);
+  auto next_ptr = ctx_.qnode->LockWord().load(kAcquire) & kPtrMask;
   if (next_ptr == kNull) {  // this is the tail node
     auto cur = lock->LockWord().load(kRelaxed);
     while ((cur & kPtrMask) == this_ptr) {
       if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
-        lock->UnlockSIX(qnode_);
-        return SGuard{lock, qnode_};
+        lock->UnlockSIX(ctx_.qnode);
+        return SGuard{lock, ctx_.qnode};
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_ptr = qnode_->LockWord().load(kAcquire) & kPtrMask;
-      if (next_ptr) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_ptr = ctx_.qnode->WaitForSuccessor();
   }
 
   reinterpret_cast<MCSLock*>(next_ptr)->LockWord().fetch_add(kSLock, kRelaxed);
-  lock->UnlockSIX(qnode_);
-  return SGuard{lock, qnode_};
+  lock->UnlockSIX(ctx_.qnode);
+  return SGuard{lock, ctx_.qnode};
 }
 
 }  // namespace dbgroup::lock

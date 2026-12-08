@@ -56,11 +56,10 @@ concept IteratorConcept = requires(Iterator& it) {
 };
 
 template <class Index, class Key, class Payload>
-concept HasScanMethod =
-    requires(Index& idx, std::optional<std::tuple<Key, size_t, bool>> scan_key) {
-      { idx.Scan(scan_key, scan_key) };
-      requires IteratorConcept<decltype(idx.Scan(scan_key, scan_key)), Key, Payload>;
-    };
+concept HasScanMethod = requires(Index& idx, ScanKey<Key> scan_key) {
+  { idx.Scan(scan_key, scan_key) };
+  requires IteratorConcept<decltype(idx.Scan(scan_key, scan_key)), Key, Payload>;
+};
 
 template <class Index, class Key, class Payload>
 constexpr auto
@@ -71,11 +70,10 @@ HasScan() noexcept  //
 }
 
 template <class Index, class Key, class Payload>
-concept HasScanBackwardMethod =
-    requires(Index& idx, std::optional<std::tuple<Key, size_t, bool>> scan_key) {
-      { idx.ScanBackward(scan_key, scan_key) };
-      requires IteratorConcept<decltype(idx.ScanBackward(scan_key, scan_key)), Key, Payload>;
-    };
+concept HasScanBackwardMethod = requires(Index& idx, ScanKey<Key> scan_key) {
+  { idx.ScanBackward(scan_key, scan_key) };
+  requires IteratorConcept<decltype(idx.ScanBackward(scan_key, scan_key)), Key, Payload>;
+};
 
 template <class Index, class Key, class Payload>
 constexpr auto

@@ -24,7 +24,11 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -50,6 +54,9 @@ constexpr size_t kEntryKeyLen = 5;
 
 /// @brief The length of payloads in bulkload entries (different from their sizes).
 constexpr size_t kEntryPayLen = 13;
+
+/// @brief The maximum length of variable-length keys and payloads.
+constexpr size_t kMaxVarSize = 32;
 
 /*############################################################################*
  * Bulkload entries
@@ -80,7 +87,7 @@ static_assert(std::is_same_v<decltype(ParseEntry(std::declval<const Pair&>())),
 static_assert(std::is_same_v<decltype(ParseKey(std::declval<const Pair&>())),
                              std::pair<const uint64_t&, size_t>>);
 static_assert(std::is_same_v<decltype(ParsePayload(std::declval<const Pair&>())),
-                             std::tuple<const LargePayload&, size_t>>);
+                             std::pair<const LargePayload&, size_t>>);
 
 // parsers accept lvalue entries
 static_assert(CanParseEntry<Pair&> && CanParseEntry<const Pair&>);
@@ -342,6 +349,35 @@ TYPED_TEST(  //
 }
 
 /*----------------------------------------------------------------------------*
+ * C-string comparators
+ *----------------------------------------------------------------------------*/
+
+TEST(  //
+    CompareAsCStringTest,
+    StringsAreComparedInLexicographicalOrder)
+{
+  constexpr CompareAsCString kComp{};
+  EXPECT_TRUE(kComp("abc", "abd"));
+  EXPECT_FALSE(kComp("abd", "abc"));
+  EXPECT_FALSE(kComp("abc", "abc"));
+  EXPECT_TRUE(kComp("ab", "abc"));  // prefixes precede longer strings
+  EXPECT_TRUE(kComp("", "a"));
+  EXPECT_FALSE(kComp("", ""));
+}
+
+TEST(  //
+    CompareAsCStringTest,
+    NullIsLessThanAnyStrings)
+{
+  constexpr CompareAsCString kComp{};
+  EXPECT_TRUE(kComp(nullptr, "abc"));
+  EXPECT_TRUE(kComp(nullptr, ""));
+  EXPECT_FALSE(kComp("abc", nullptr));
+  EXPECT_FALSE(kComp("", nullptr));
+  EXPECT_FALSE(kComp(nullptr, nullptr));
+}
+
+/*----------------------------------------------------------------------------*
  * Arrays
  *----------------------------------------------------------------------------*/
 
@@ -475,6 +511,149 @@ TEST(  //
   }
   const auto grd = lock.GetVersion();
   EXPECT_EQ(grd.GetVersion() + kInsDelMask, 0);
+}
+
+TEST(  //
+    VerNETest,
+    CompareVersionsOfGuardsAndValues)
+{
+  lock::OptimisticLock lock{};
+  const auto old_grd = lock.GetVersion();
+  const uint32_t old_ver = old_grd.GetVersion();
+  {
+    auto grd = lock.LockX();
+    VerIncrement<kInsDelMask>(grd);
+  }
+  const auto new_grd = lock.GetVersion();
+  const uint32_t new_ver = new_grd.GetVersion();
+
+  // guards and version values can be mixed
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_grd, new_grd));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_grd, new_ver));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_ver, new_grd));
+  EXPECT_TRUE(VerNE<kInsDelMask>(old_ver, new_ver));
+
+  // only the bits in a mask are compared
+  EXPECT_FALSE(VerNE<kSMOMask>(old_grd, new_ver));
+  EXPECT_FALSE(VerNE<kSMOMask>(old_ver, new_ver));
+}
+
+TEST(  //
+    VerEQTest,
+    CompareVersionsOfGuardsAndValues)
+{
+  lock::OptimisticLock lock{};
+  const auto old_grd = lock.GetVersion();
+  const uint32_t old_ver = old_grd.GetVersion();
+  {
+    auto grd = lock.LockX();
+    VerIncrement<kInsDelMask>(grd);
+  }
+  const auto new_grd = lock.GetVersion();
+  const uint32_t new_ver = new_grd.GetVersion();
+
+  // guards and version values can be mixed
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_grd, new_grd));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_grd, new_ver));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_ver, new_grd));
+  EXPECT_FALSE(VerEQ<kInsDelMask>(old_ver, new_ver));
+
+  // only the bits in a mask are compared
+  EXPECT_TRUE(VerEQ<kSMOMask>(old_grd, new_ver));
+  EXPECT_TRUE(VerEQ<kSMOMask>(old_ver, new_ver));
+}
+
+/*----------------------------------------------------------------------------*
+ * Argument verifiers
+ *----------------------------------------------------------------------------*/
+
+TEST(  //
+    ThrowInvalidArgumentTest,
+    ThrowInvalidArgumentWithGivenMessage)
+{
+  try {
+    ThrowInvalidArgument("message");
+    FAIL() << "ThrowInvalidArgument must throw an exception.";
+  } catch (const std::invalid_argument& e) {
+    EXPECT_EQ(std::string{e.what()}, "message");
+  }
+}
+
+TEST(  //
+    MaxSizeTest,
+    MaxSizesAreTypeSizesOrGivenMaxSizes)
+{
+  static_assert(MaxSize<uint64_t, kMaxVarSize>() == sizeof(uint64_t));
+  static_assert(MaxSize<uint32_t, kMaxVarSize>() == sizeof(uint32_t));
+  static_assert(MaxSize<std::byte*, kMaxVarSize>() == kMaxVarSize);
+}
+
+TEST(  //
+    VerifyKeyLengthTest,
+    FixedLengthKeysMustHaveTypeSizes)
+{
+  EXPECT_NO_THROW((VerifyKeyLength<uint64_t, kMaxVarSize>(sizeof(uint64_t))));
+  EXPECT_THROW((VerifyKeyLength<uint64_t, kMaxVarSize>(sizeof(uint64_t) - 1)),
+               std::invalid_argument);
+  EXPECT_THROW((VerifyKeyLength<uint64_t, kMaxVarSize>(sizeof(uint64_t) + 1)),
+               std::invalid_argument);
+}
+
+TEST(  //
+    VerifyKeyLengthTest,
+    VariableLengthKeysMustBeNonEmptyAndNotExceedMaxSize)
+{
+  EXPECT_THROW((VerifyKeyLength<std::byte*, kMaxVarSize>(0)), std::invalid_argument);
+  EXPECT_NO_THROW((VerifyKeyLength<std::byte*, kMaxVarSize>(1)));
+  EXPECT_NO_THROW((VerifyKeyLength<std::byte*, kMaxVarSize>(kMaxVarSize)));
+  EXPECT_THROW((VerifyKeyLength<std::byte*, kMaxVarSize>(kMaxVarSize + 1)), std::invalid_argument);
+}
+
+TEST(  //
+    VerifyPayloadLengthTest,
+    FixedLengthPayloadsMustHaveTypeSizes)
+{
+  EXPECT_NO_THROW((VerifyPayloadLength<uint32_t, kMaxVarSize>(sizeof(uint32_t))));
+  EXPECT_THROW((VerifyPayloadLength<uint32_t, kMaxVarSize>(0)), std::invalid_argument);
+  EXPECT_THROW((VerifyPayloadLength<uint32_t, kMaxVarSize>(sizeof(uint32_t) + 1)),
+               std::invalid_argument);
+}
+
+TEST(  //
+    VerifyPayloadLengthTest,
+    VariableLengthPayloadsMustNotExceedMaxSize)
+{
+  EXPECT_NO_THROW((VerifyPayloadLength<std::byte*, kMaxVarSize>(0)));
+  EXPECT_NO_THROW((VerifyPayloadLength<std::byte*, kMaxVarSize>(kMaxVarSize)));
+  EXPECT_THROW((VerifyPayloadLength<std::byte*, kMaxVarSize>(kMaxVarSize + 1)),
+               std::invalid_argument);
+}
+
+TEST(  //
+    VerifyScanKeysTest,
+    BothScanKeysAreVerifiedIfTheyExist)
+{
+  using Key = std::byte*;
+  constexpr auto kVerify = VerifyScanKeys<Key, kMaxVarSize>;
+  const ScanKey<Key> valid{std::tuple{nullptr, kMaxVarSize, kClosed}};
+  const ScanKey<Key> invalid{std::tuple{nullptr, kMaxVarSize + 1, kClosed}};
+
+  EXPECT_NO_THROW(kVerify(std::nullopt, std::nullopt));
+  EXPECT_NO_THROW(kVerify(valid, std::nullopt));
+  EXPECT_NO_THROW(kVerify(std::nullopt, valid));
+  EXPECT_NO_THROW(kVerify(valid, valid));
+  EXPECT_THROW(kVerify(invalid, std::nullopt), std::invalid_argument);
+  EXPECT_THROW(kVerify(std::nullopt, invalid), std::invalid_argument);
+  EXPECT_THROW(kVerify(valid, invalid), std::invalid_argument);
+}
+
+TEST(  //
+    VerifyGCTest,
+    OnlyNonNullGCsArePassedThrough)
+{
+  auto gc = std::make_shared<int>(0);
+  EXPECT_EQ(VerifyGC(gc), gc);
+  EXPECT_THROW(static_cast<void>(VerifyGC(std::shared_ptr<int>{})), std::invalid_argument);
 }
 
 }  // namespace dbgroup::index::test

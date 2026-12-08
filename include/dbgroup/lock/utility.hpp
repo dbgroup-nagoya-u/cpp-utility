@@ -21,6 +21,7 @@
 #include <chrono>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <thread>
 
 // define spinlock hints if exist
@@ -99,6 +100,7 @@ concept OptimisticXGuard = requires(T& x, uint32_t ver) {
   { static_cast<bool>(x) } noexcept -> std::convertible_to<bool>;
   { x.GetVersion() } noexcept -> std::convertible_to<uint32_t>;
   x.SetVersion(ver);
+  { x.ResetVersion() } noexcept;
 };
 
 /**
@@ -213,51 +215,59 @@ constexpr uint32_t kNoMask = ~0U;
  *############################################################################*/
 
 /**
- * @brief Execute a given procedure with spinning and backoff.
+ * @brief Execute a given procedure until it succeeds.
  *
+ * @tparam Func A class of callable objects (e.g., lambdas) that return bool.
+ * @tparam Wait A class of callable objects for waiting.
  * @param proc A target procedure.
- * @param args Arguments for executing a given procedure.
- * @tparam Func A function pointer.
- * @tparam Args A parameter pack for calling a given function.
+ * @param wait A procedure for waiting after retrying `kRetryNum` times.
  */
-template <class Func, class... Args>
+template <std::predicate Func, std::invocable Wait>
 void
-SpinWithBackoff(  //
+SpinUntil(  //
     Func proc,
-    Args... args) noexcept(noexcept(proc(args...)))
+    Wait wait) noexcept(noexcept(proc()))
 {
   while (true) {
     for (size_t i = 0; true; ++i) {
-      if (proc(args...)) return;
+      if (proc()) return;
       if (i >= kRetryNum) break;
       CPP_UTILITY_SPINLOCK_HINT
     }
-    std::this_thread::sleep_for(kBackOffTime);
+    wait();
   }
+}
+
+/**
+ * @brief Execute a given procedure with spinning and backoff.
+ *
+ * @tparam Func A class of callable objects (e.g., lambdas) that return bool.
+ * @param proc A target procedure.
+ * @note Capture local copies instead of member variables in `proc`; memory
+ * fences and atomic operations may force reloading member variables.
+ */
+template <std::predicate Func>
+void
+SpinWithBackoff(  //
+    Func proc) noexcept(noexcept(proc()))
+{
+  SpinUntil(proc, [] { std::this_thread::sleep_for(kBackOffTime); });
 }
 
 /**
  * @brief Execute a given procedure with spinning and yield.
  *
+ * @tparam Func A class of callable objects (e.g., lambdas) that return bool.
  * @param proc A target procedure.
- * @param args Arguments for executing a given procedure.
- * @tparam Func A function pointer.
- * @tparam Args A parameter pack for calling a given function.
+ * @note Capture local copies instead of member variables in `proc`; memory
+ * fences and atomic operations may force reloading member variables.
  */
-template <class Func, class... Args>
+template <std::predicate Func>
 void
 SpinWithYield(  //
-    Func proc,
-    Args... args) noexcept(noexcept(proc(args...)))
+    Func proc) noexcept(noexcept(proc()))
 {
-  while (true) {
-    for (size_t i = 0; true; ++i) {
-      if (proc(args...)) return;
-      if (i >= kRetryNum) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-    std::this_thread::yield();
-  }
+  SpinUntil(proc, [] { std::this_thread::yield(); });
 }
 
 }  // namespace dbgroup::lock

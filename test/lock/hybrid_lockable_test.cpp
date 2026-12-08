@@ -157,6 +157,65 @@ TYPED_TEST(  //
   }
 }
 
+// the optimistic guard must not fall back to an S lock until it has retried
+// the given number of times
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithMaxRetryRetryBeforeFallback)
+{
+  TestFixture::VerifyRetryBeforeFallback();
+}
+
+// the optimistic guard falls back to an S lock, and moving it to itself must
+// keep the S lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    MoveAssignOptGuardToItselfKeepFallbackSLock)
+{
+  TestFixture::VerifySelfMoveAssignmentAfterFallback();
+}
+
+// the optimistic guard falls back to an S lock, and moving another guard to it
+// must release the S lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    MoveAssignOptGuardToFallbackGuardReleaseSLock)
+{
+  TestFixture::VerifyMoveAssignmentAfterFallback();
+}
+
+// S lock holders keep the version, so the optimistic guard need not hold an S
+// lock
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithSLockHoldersNotHoldSLock)
+{
+  TestFixture::VerifyFallbackWithSLockHolders();
+}
+
+// the optimistic guard falls back to an S lock, and trying to lock must reuse
+// or release it
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockSWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kSLock);
+}
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockSIXWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kSIXLock);
+}
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    TryLockXWithFallbackSLockSucceed)
+{
+  TestFixture::VerifyTryLockAfterFallback(kXLock);
+}
+
 /*----------------------------------------------------------------------------*
  * Lock tests via optimistic guards with version changes
  *----------------------------------------------------------------------------*/
@@ -313,6 +372,17 @@ TYPED_TEST(  //
     EXPECT_EQ(s_guard.GetVersion(), ver);
   }
   EXPECT_EQ(this->lock_.GetVersion().GetVersion(), ver);
+}
+
+/*----------------------------------------------------------------------------*
+ * Multi-thread tests
+ *----------------------------------------------------------------------------*/
+
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithFallbackAndMultiThreadNeverAcceptInconsistentData)
+{
+  this->template VerifyOptimisticReadsWithMultiThread<true>();
 }
 
 }  // namespace dbgroup::lock::test

@@ -264,6 +264,27 @@ TYPED_TEST(  //
 
 TYPED_TEST(  //
     PessimisticLockFixture,
+    MoveAssignSGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kSLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    MoveAssignSIXGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kSIXLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    MoveAssignXGuardToItselfKeepLock)
+{
+  this->VerifySelfMoveAssignment(kXLock);
+}
+
+TYPED_TEST(  //
+    PessimisticLockFixture,
     UpgradeToXWithEmptyGuardReturnEmptyGuard)
 {
   typename TypeParam::SIXGuard six_guard{};
@@ -332,6 +353,18 @@ TYPED_TEST(  //
   s_guard = typename TypeParam::SGuard{};  // release the held lock
   this->t_.join();
   EXPECT_FALSE(s_guard);
+}
+
+/*----------------------------------------------------------------------------*
+ * Thread exit tests
+ *----------------------------------------------------------------------------*/
+
+// locks in thread-local destructors must work after releasing the caches
+TYPED_TEST(  //
+    PessimisticLockFixture,
+    LockAfterReleasingThreadLocalCachesSucceed)
+{
+  this->VerifyLockAfterReleasingThreadLocalCaches();
 }
 
 /*----------------------------------------------------------------------------*

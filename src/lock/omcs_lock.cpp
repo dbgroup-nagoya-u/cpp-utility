@@ -24,6 +24,7 @@
 
 // local sources
 #include "dbgroup/constants.hpp"
+#include "dbgroup/lock/component/queue_node_holder.hpp"
 #include "dbgroup/lock/utility.hpp"
 
 namespace dbgroup::lock
@@ -109,11 +110,8 @@ OMCSLock::AcquireSIX(  //
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
     // the acquire load also makes the following load read the latest version
-    SpinWithYield(
-        [](const std::atomic_uint64_t* state) noexcept -> bool {
-          return (state->load(kAcquire) & kIXLock) == 0;
-        },
-        &(qnode->lock_state));
+    const auto* const state = &(qnode->lock_state);
+    SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
     cur = LockWord().load(kAcquire);
   }
 
@@ -145,12 +143,7 @@ OMCSLock::UnlockS(  //
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_node = qnode->next.load(kAcquire);
-      if (next_node) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_node = component::WaitForSuccessor(qnode);
   }
 
   const auto old = next_node->lock_state.fetch_sub(kSLock, kAcqRel);
@@ -174,19 +167,13 @@ OMCSLock::PassLock(  //
     while (((cur & kQIDMask) >> kQIDShift) == qid) {
       if (cur & kSMask) {  // the shared lock holders take over this node
         if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, cur & kXAndVersionMask, kRelease,
-                                                  kRelaxed)) {
+      } else if (LockWord().compare_exchange_weak(cur, cur & kXAndVersionMask, kAcqRel, kRelaxed)) {
         tls_holder_.ReleaseQID(qid);
         return;
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-  }
-
-  while (true) {  // wait until successor fills in its next field
-    next_ptr = qnode->next.load(kAcquire);
-    if (next_ptr) break;
-    CPP_UTILITY_SPINLOCK_HINT
+    next_ptr = component::WaitForSuccessor(qnode);
   }
 
   if ((next_ptr->lock_state.fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
@@ -202,26 +189,16 @@ OMCSLock::WaitSLock(         //
   auto qid = (cur & kQIDMask) >> kQIDShift;
   auto* const qnode = QNodeHolder::GetQNode(qid);
   if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    SpinWithYield(
-        [](std::atomic_ref<uint64_t> lock, uint64_t* cur, const uint64_t qid) noexcept -> bool {
-          if (((*cur & kQIDMask) >> kQIDShift) != qid || (*cur & kIXLock) == 0) return true;
-          *cur = lock.load(kAcquire);
-          return false;
-        },
-        LockWord(), &cur, qid);
+    const auto lock = LockWord();
+    SpinWithYield([&]() noexcept -> bool {
+      if (((cur & kQIDMask) >> kQIDShift) != qid || (cur & kIXLock) == 0) return true;
+      cur = lock.load(kAcquire);
+      return false;
+    });
     if (((cur & kQIDMask) >> kQIDShift) != qid) {
-      QNode* next_ptr;
-      while (true) {  // wait until successor fills in its next field
-        next_ptr = qnode->next.load(kAcquire);
-        if (next_ptr) break;
-        CPP_UTILITY_SPINLOCK_HINT
-      }
-
-      SpinWithYield(
-          [](const std::atomic_uint64_t* state) noexcept -> bool {
-            return (state->load(kAcquire) & kIXLock) == 0;
-          },
-          &(next_ptr->lock_state));
+      const auto* const next_ptr = component::WaitForSuccessor(qnode);
+      const auto* const state = &(next_ptr->lock_state);
+      SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
       cur = LockWord().load(kAcquire);
     }
   }
@@ -244,28 +221,23 @@ OMCSLock::SIXGuard::DowngradeToS() noexcept  //
   // the SIX lock as usual (i.e., the predecessor's last shared lock holder
   // may pass this node instead of this thread)
   auto* const lock = std::exchange(dest_, nullptr);
-  auto* const qnode = QNodeHolder::GetQNode(qid_);
+  auto* const qnode = QNodeHolder::GetQNode(ctx_.qid);
   auto* next_node = qnode->next.load(kAcquire);
   if (!next_node) {  // this is the tail node
     auto cur = lock->LockWord().load(kRelaxed);
-    while (((cur & kQIDMask) >> kQIDShift) == qid_) {
+    while (((cur & kQIDMask) >> kQIDShift) == ctx_.qid) {
       if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
-        lock->UnlockSIX(qid_);
-        return SGuard{lock, qid_, ver_};
+        lock->UnlockSIX(ctx_.qid);
+        return SGuard{lock, ctx_.qid, ctx_.ver};
       }
       CPP_UTILITY_SPINLOCK_HINT
     }
-
-    while (true) {  // wait until successor fills in its next field
-      next_node = qnode->next.load(kAcquire);
-      if (next_node) break;
-      CPP_UTILITY_SPINLOCK_HINT
-    }
+    next_node = component::WaitForSuccessor(qnode);
   }
 
   next_node->lock_state.fetch_add(kSLock, kRelaxed);
-  lock->UnlockSIX(qid_);
-  return SGuard{lock, qid_, ver_};
+  lock->UnlockSIX(ctx_.qid);
+  return SGuard{lock, ctx_.qid, ctx_.ver};
 }
 
 /*############################################################################*

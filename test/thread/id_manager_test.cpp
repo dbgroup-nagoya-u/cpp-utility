@@ -22,8 +22,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -123,10 +125,87 @@ TEST_F(IDManagerFixture, GetThreadIDReturnsTheSameIDInEachThread)
   }}.join();
 }
 
+TEST_F(IDManagerFixture, SetMaxThreadNumWithZeroThrowOutOfRange)
+{
+  EXPECT_THROW(IDManager::SetMaxThreadNum(0), std::out_of_range);
+  EXPECT_EQ(IDManager::GetMaxThreadNum(), kLogicalCoreNum);  // keep the previous value
+}
+
+TEST_F(IDManagerFixture, SetMaxThreadNumOverCapacityThrowOutOfRange)
+{
+  EXPECT_THROW(IDManager::SetMaxThreadNum(kMaxThreadCapacity + 1), std::out_of_range);
+  EXPECT_EQ(IDManager::GetMaxThreadNum(), kLogicalCoreNum);  // keep the previous value
+}
+
 TEST_F(IDManagerFixture, ExitedThreadsReleaseTheirIDs)
 {  //
   ReserveAllThreadIDs();
   ReserveAllThreadIDs();
+}
+
+TEST_F(IDManagerFixture, GetThreadIDWithoutFreeIDsThrowRangeError)
+{
+  IDManager::SetMaxThreadNum(1);
+
+  // reserve the only thread ID in another thread
+  std::promise<void> reserved{};
+  std::promise<void> released{};
+  std::thread holder{[&reserved, f = released.get_future()] {
+    static_cast<void>(IDManager::GetThreadID());
+    reserved.set_value();
+    f.wait();
+  }};
+  reserved.get_future().wait();
+
+  std::thread{[] {
+    EXPECT_THROW(static_cast<void>(IDManager::GetThreadID()), std::range_error);
+  }}.join();
+
+  released.set_value();
+  holder.join();
+  std::thread{[] {  // the failed thread does not affect later assignments
+    EXPECT_EQ(IDManager::GetThreadID(), 0);
+  }}
+      .join();
+}
+
+TEST_F(IDManagerFixture, GetThreadIDAfterReleasingIDThrowLogicError)
+{
+  // a thread-local object whose destructor runs after the thread releases its ID
+  struct CallAtExit {
+    explicit CallAtExit(  //
+        bool* const threw_flag)
+        : threw{threw_flag}
+    {
+    }
+
+    CallAtExit(const CallAtExit&) = delete;
+    CallAtExit(CallAtExit&&) = delete;
+    auto operator=(const CallAtExit&) -> CallAtExit& = delete;
+    auto operator=(CallAtExit&&) -> CallAtExit& = delete;
+
+    ~CallAtExit()
+    {
+      try {
+        static_cast<void>(IDManager::GetThreadID());
+      } catch (const std::logic_error&) {
+        *threw = true;
+      } catch (...) {  // NOLINT(bugprone-empty-catch): report no exceptions
+      }
+    }
+
+    bool* threw{};
+  };
+
+  bool threw = false;
+  size_t id{};
+  std::thread{[&threw, &id] {
+    thread_local const CallAtExit obj{&threw};  // constructed before assigning an ID
+    id = IDManager::GetThreadID();
+  }}.join();
+
+  EXPECT_TRUE(threw);
+  EXPECT_FALSE(IDManager::IsReserved(id));  // the ID is not reassigned
 }
 
 TEST_F(IDManagerFixture, IsReservedShowsProperBoolValues)

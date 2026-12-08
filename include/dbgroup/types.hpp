@@ -19,6 +19,7 @@
 
 // C++ standard libraries
 #include <cassert>
+#include <compare>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -34,7 +35,9 @@ namespace dbgroup
  *
  * @tparam UInt An unsigned integer type for internal representation.
  * @note This class is based on Serial Number Arithmetic
- * ([RFC1982](https://www.rfc-editor.org/rfc/rfc1982)).
+ * ([RFC1982](https://www.rfc-editor.org/rfc/rfc1982)). Since serial numbers
+ * wrap around, their ordering is not transitive, and two numbers that differ
+ * by exactly half of the value range are less than each other.
  */
 template <class UInt>
 struct Serial {
@@ -339,102 +342,29 @@ struct Serial {
   }
 
   [[nodiscard]]
-  constexpr auto
-  operator==(                            //
+  constexpr auto operator==(             //
       const Serial& rhs) const noexcept  //
-      -> bool
-  {
-    return v == rhs.v;
-  }
+      -> bool = default;
 
   [[nodiscard]]
   constexpr auto
-  operator!=(                          //
+  operator<=>(                         //
       const UInt& rhs) const noexcept  //
-      -> bool
+      -> std::strong_ordering
   {
-    return v != rhs;
+    return *this <=> Serial{rhs};
   }
 
   [[nodiscard]]
   constexpr auto
-  operator!=(                            //
+  operator<=>(                           //
       const Serial& rhs) const noexcept  //
-      -> bool
+      -> std::strong_ordering
   {
-    return v != rhs.v;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator<(                           //
-      const UInt& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs) < 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator<(                             //
-      const Serial& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs.v) < 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator<=(                          //
-      const UInt& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs) <= 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator<=(                            //
-      const Serial& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs.v) <= 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator>(                           //
-      const UInt& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs) > 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator>(                             //
-      const Serial& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs.v) > 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator>=(                          //
-      const UInt& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs) >= 0;
-  }
-
-  [[nodiscard]]
-  constexpr auto
-  operator>=(                            //
-      const Serial& rhs) const noexcept  //
-      -> bool
-  {
-    return static_cast<Int>(v - rhs.v) >= 0;
+    const auto diff = static_cast<Int>(v - rhs.v);
+    if (diff < 0) return std::strong_ordering::less;
+    if (diff > 0) return std::strong_ordering::greater;
+    return std::strong_ordering::equal;
   }
 
   /*##########################################################################*

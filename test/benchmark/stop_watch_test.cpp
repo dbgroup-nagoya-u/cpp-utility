@@ -18,6 +18,7 @@
 #include "dbgroup/benchmark/stop_watch.hpp"
 
 // C++ standard libraries
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <thread>
@@ -91,6 +92,43 @@ TEST(  //
   sw.Stop(0);
   EXPECT_EQ(sw.GetExecNum(), 1);
   EXPECT_GT(sw.Quantile(0.5), 0);  // NOLINT
+}
+
+TEST(  //
+    StopWatchTest,
+    MergedSketchKeepMeasurementsOfBoth)
+{
+  constexpr size_t kLoopNum = 100;
+  constexpr auto kSleepTime = std::chrono::milliseconds{1};
+  StopWatch fast{};
+  StopWatch slow{};
+  for (size_t i = 0; i < kLoopNum; ++i) {
+    fast.Start();
+    fast.Stop();
+    slow.Start();
+    std::this_thread::sleep_for(kSleepTime);
+    slow.Stop();
+  }
+
+  // merging into an empty sketch keeps the original one
+  StopWatch merged{};
+  merged += fast;
+  EXPECT_EQ(merged.GetExecNum(), fast.GetExecNum());
+  EXPECT_EQ(merged.GetExecTime(), fast.GetExecTime());
+  for (size_t i = 0; i <= 100; ++i) {  // NOLINT
+    const auto q = static_cast<double>(i) / 100.0;
+    EXPECT_EQ(merged.Quantile(q), fast.Quantile(q));
+  }
+
+  // NOLINTBEGIN
+  merged += slow;
+  EXPECT_EQ(merged.GetExecNum(), 2 * kLoopNum);
+  EXPECT_EQ(merged.GetExecTime(), fast.GetExecTime() + slow.GetExecTime());
+  EXPECT_EQ(merged.Quantile(0), fast.Quantile(0));
+  EXPECT_EQ(merged.Quantile(1.0), std::max(fast.Quantile(1.0), slow.Quantile(1.0)));
+  // most fast measurements precede the slow ones that took at least `kSleepTime`
+  EXPECT_EQ(merged.Quantile(0.25), fast.Quantile(0.5));
+  // NOLINTEND
 }
 
 TEST(  //

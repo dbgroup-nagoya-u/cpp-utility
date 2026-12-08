@@ -36,13 +36,12 @@ auto
 PessimisticLock::LockS() noexcept  //
     -> SGuard
 {
-  SpinWithYield(
-      [](std::atomic_ref<uint64_t> lock) noexcept -> bool {
-        auto cur = lock.load(kRelaxed);
-        return (cur & kXLock) == kNoLocks
-               && lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed);
-      },
-      LockWord());
+  const auto lock = LockWord();
+  SpinWithYield([&]() noexcept -> bool {
+    auto cur = lock.load(kRelaxed);
+    return (cur & kXLock) == kNoLocks
+           && lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed);
+  });
   return SGuard{this};
 }
 
@@ -50,16 +49,15 @@ auto
 PessimisticLock::LockSIX() noexcept  //
     -> SIXGuard
 {
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock) noexcept -> bool {
-        while (true) {
-          auto cur = lock.load(kRelaxed);
-          if (cur & kXMask) return false;
-          if (lock.compare_exchange_weak(cur, cur | kSIXLock, kAcquire, kRelaxed)) return true;
-          CPP_UTILITY_SPINLOCK_HINT
-        }
-      },
-      LockWord());
+  const auto lock = LockWord();
+  SpinWithBackoff([&]() noexcept -> bool {
+    while (true) {
+      auto cur = lock.load(kRelaxed);
+      if (cur & kXMask) return false;
+      if (lock.compare_exchange_weak(cur, cur | kSIXLock, kAcquire, kRelaxed)) return true;
+      CPP_UTILITY_SPINLOCK_HINT
+    }
+  });
   return SIXGuard{this};
 }
 
@@ -68,13 +66,12 @@ PessimisticLock::LockX() noexcept  //
     -> XGuard
 {
   uint64_t cur{};
-  SpinWithBackoff(
-      [](std::atomic_ref<uint64_t> lock, uint64_t* cur) noexcept -> bool {
-        *cur = lock.load(kRelaxed);
-        return (*cur & kXMask) == kNoLocks
-               && lock.compare_exchange_weak(*cur, *cur | kXLock, kAcquire, kRelaxed);
-      },
-      LockWord(), &cur);
+  const auto lock = LockWord();
+  SpinWithBackoff([&]() noexcept -> bool {
+    cur = lock.load(kRelaxed);
+    return (cur & kXMask) == kNoLocks
+           && lock.compare_exchange_weak(cur, cur | kXLock, kAcquire, kRelaxed);
+  });
 
   while (cur & kSMask) {
     CPP_UTILITY_SPINLOCK_HINT

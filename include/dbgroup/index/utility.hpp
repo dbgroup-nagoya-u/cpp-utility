@@ -21,17 +21,17 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
-
-// external libraries
-#ifdef CPP_UTILITY_HAS_BYTESWAP
-#include <byteswap.h>
-#endif
+#include <utility>
 
 namespace dbgroup::index
 {
@@ -42,6 +42,8 @@ namespace dbgroup::index
 /**
  * @brief Compare binary keys as CString. The end of every key must be '\\0'.
  *
+ * @note A null pointer is regarded as the smallest key (i.e., less than any
+ * string including an empty one).
  */
 struct CompareAsCString {
   /**
@@ -56,8 +58,8 @@ struct CompareAsCString {
       const void* const rhs) const noexcept  //
       -> bool
   {
-    if (!lhs) return false;
-    if (!rhs) return true;
+    if (!rhs) return false;
+    if (!lhs) return true;
     return std::strcmp(static_cast<const char*>(lhs), static_cast<const char*>(rhs)) < 0;
   }
 };
@@ -69,7 +71,7 @@ struct CompareAsCString {
 /// @brief A flag for indicating closed intervals
 constexpr bool kClosed = true;
 
-/// @brief A flag for indicating closed intervals
+/// @brief A flag for indicating open intervals
 constexpr bool kOpen = false;
 
 /// @brief A bit mask for extracting insert/delete versions.
@@ -139,7 +141,7 @@ template <class T>
 constexpr auto
 GetSrcAddr(                 //
     const T& obj) noexcept  //
-    -> std::conditional_t<IsVarLenData<T>(), const T, const T*>
+    -> std::conditional_t<IsVarLenData<T>(), const std::remove_pointer_t<T>*, const T*>
 {
   if constexpr (IsVarLenData<T>()) {
     return obj;
@@ -180,10 +182,10 @@ ParseEntry(                       //
     return {key, payload, key_len, pay_len};
   } else if constexpr (kTupleSize == 3) {
     const auto& [key, payload, key_len] = entry;
-    return {key, payload, key_len, sizeof(Payload)};
+    return {key, payload, key_len, sizeof(Payload)};  // NOLINT(bugprone-sizeof-expression)
   } else {
     const auto& [key, payload] = entry;
-    return {key, payload, sizeof(Key), sizeof(Payload)};
+    return {key, payload, sizeof(Key), sizeof(Payload)};  // NOLINT(bugprone-sizeof-expression)
   }
 }
 
@@ -206,21 +208,8 @@ ParseKey(                         //
     const Entry& entry) noexcept  //
     -> std::pair<const std::tuple_element_t<0, Entry>&, size_t>
 {
-  using Key = std::tuple_element_t<0, Entry>;
-
-  constexpr auto kTupleSize = std::tuple_size_v<Entry>;
-  static_assert(2 <= kTupleSize && kTupleSize <= 4);
-
-  if constexpr (kTupleSize == 4) {
-    const auto& [key, payload, key_len, pay_len] = entry;
-    return {key, key_len};
-  } else if constexpr (kTupleSize == 3) {
-    const auto& [key, payload, key_len] = entry;
-    return {key, key_len};
-  } else {
-    const auto& [key, payload] = entry;
-    return {key, sizeof(Key)};
-  }
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  return {key, key_len};
 }
 
 template <class Entry>
@@ -240,23 +229,10 @@ template <class Entry>
 constexpr auto
 ParsePayload(                     //
     const Entry& entry) noexcept  //
-    -> std::tuple<const std::tuple_element_t<1, Entry>&, size_t>
+    -> std::pair<const std::tuple_element_t<1, Entry>&, size_t>
 {
-  using Payload = std::tuple_element_t<1, Entry>;
-
-  constexpr auto kTupleSize = std::tuple_size_v<Entry>;
-  static_assert(2 <= kTupleSize && kTupleSize <= 4);
-
-  if constexpr (kTupleSize == 4) {
-    const auto& [key, payload, key_len, pay_len] = entry;
-    return {payload, pay_len};
-  } else if constexpr (kTupleSize == 3) {
-    const auto& [key, payload, key_len] = entry;
-    return {payload, sizeof(Payload)};
-  } else {
-    const auto& [key, payload] = entry;
-    return {payload, sizeof(Payload)};
-  }
+  const auto [key, payload, key_len, pay_len] = ParseEntry(entry);
+  return {payload, pay_len};
 }
 
 template <class Entry>
@@ -284,25 +260,57 @@ VerIncrement(  //
 
 /**
  * @tparam kMask A bitmask for extracting a target version.
- * @tparam VerGuard1 A class for representing a versioned guard.
- * @tparam VerGuard2 A class for representing a versioned guard.
- * @param rhs A versioned guard.
- * @param lhs A versioned guard.
- * @retval true if the given guards have different version bits in the mask.
+ * @tparam Ver1 A class for representing a versioned guard or `uint32_t`.
+ * @tparam Ver2 A class for representing a versioned guard or `uint32_t`.
+ * @param rhs A versioned guard or a version value.
+ * @param lhs A versioned guard or a version value.
+ * @retval true if the given guards (or versions) have different version bits
+ * in the mask.
  * @retval false otherwise.
+ * @note Version values are useful for retaining old versions because some
+ * guards overwrite their versions when verification or locking fails.
  */
-template <uint32_t kMask, class VerGuard1, class VerGuard2>
+template <uint32_t kMask, class Ver1, class Ver2>
 constexpr auto
 VerNE(  //
-    const VerGuard1& rhs,
-    const VerGuard2& lhs) noexcept  //
+    const Ver1& rhs,
+    const Ver2& lhs) noexcept  //
     -> bool
 {
   static_assert(                 //
       kMask + ~kMask + 1U == 0,  //
       "A bit mask must be a contiguous sequence of leftmost bits.");
 
-  return (rhs.GetVersion() ^ lhs.GetVersion()) & kMask;
+  constexpr auto kGetVersion = []<class T>(const T& ver) noexcept -> uint32_t {
+    if constexpr (std::is_same_v<T, uint32_t>) {
+      return ver;
+    } else {
+      return ver.GetVersion();
+    }
+  };
+  return (kGetVersion(rhs) ^ kGetVersion(lhs)) & kMask;
+}
+
+/**
+ * @tparam kMask A bitmask for extracting a target version.
+ * @tparam Ver1 A class for representing a versioned guard or `uint32_t`.
+ * @tparam Ver2 A class for representing a versioned guard or `uint32_t`.
+ * @param rhs A versioned guard or a version value.
+ * @param lhs A versioned guard or a version value.
+ * @retval true if the given guards (or versions) have the same version bits in
+ * the mask.
+ * @retval false otherwise.
+ * @note Version values are useful for retaining old versions because some
+ * guards overwrite their versions when verification or locking fails.
+ */
+template <uint32_t kMask, class Ver1, class Ver2>
+constexpr auto
+VerEQ(  //
+    const Ver1& rhs,
+    const Ver2& lhs) noexcept  //
+    -> bool
+{
+  return !VerNE<kMask>(rhs, lhs);
 }
 
 /**
@@ -310,42 +318,22 @@ VerNE(  //
  * @param v An unsigned integer value.
  * @return A byte swapped value.
  */
-template <class UInt>
-auto
+template <std::unsigned_integral UInt>
+constexpr auto
 ByteSwap(             //
     UInt v) noexcept  //
     -> UInt
 {
-  static_assert(                                             //
-      std::is_integral_v<UInt> && std::is_unsigned_v<UInt>,  //
-      "An unexpected type has been given.");
-  static_assert(                                                                         //
-      sizeof(UInt) == 1 || sizeof(UInt) == 2 || sizeof(UInt) == 4 || sizeof(UInt) == 8,  //
-      "An unexpected size of integers has been given.");
-
   if constexpr (sizeof(UInt) == 1) {
     return v;
-  }
-#ifdef CPP_UTILITY_HAS_BYTESWAP
-  else if constexpr (sizeof(UInt) == 2) {
-    return static_cast<UInt>(bswap_16(v));
+  } else if constexpr (sizeof(UInt) == 2) {
+    return static_cast<UInt>(__builtin_bswap16(v));
   } else if constexpr (sizeof(UInt) == 4) {
-    return static_cast<UInt>(bswap_32(v));
+    return static_cast<UInt>(__builtin_bswap32(v));
   } else {
-    return static_cast<UInt>(bswap_64(v));
+    static_assert(sizeof(UInt) == 8, "An unexpected size of integers has been given.");
+    return static_cast<UInt>(__builtin_bswap64(v));
   }
-#else   // NOLINTBEGIN
-  else if constexpr (sizeof(UInt) == 2) {
-    return static_cast<UInt>((v << 8U) | (v >> 8U));
-  } else if constexpr (sizeof(UInt) == 4) {
-    v = ((v & 0xff00ff00UL) >> 8U) | ((v & 0x00ff00ffUL) << 8U);
-    return (v >> 16U) | (v << 16U);
-  } else {
-    v = ((v & 0xff00ff00ff00ff00ULL) >> 8UL) | ((v & 0x00ff00ff00ff00ffULL) << 8UL);
-    v = ((v & 0xffff0000ffff0000ULL) >> 16UL) | ((v & 0x0000ffff0000ffffULL) << 16UL);
-    return (v >> 32UL) | (v << 32UL);
-  }
-#endif  // NOLINTEND
 }
 
 /**
@@ -503,6 +491,16 @@ template <class T>
 using ReadOnly = std::conditional_t<IsVarLenData<T>(), const WOPtr<T>*, T>;
 
 /**
+ * @brief A key for range scans: a key, its length, and a flag for indicating
+ * that the key is included in a range (i.e., `kClosed`), or `std::nullopt`
+ * for an unbounded range.
+ *
+ * @tparam Key A key class.
+ */
+template <class Key>
+using ScanKey = std::optional<std::tuple<Key, size_t, bool>>;
+
+/**
  * @brief A function for merging a payload with a given payload or delta.
  *
  * The arguments are the current payload and its length, a given payload or
@@ -576,6 +574,139 @@ struct PayloadBuf {  // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-memb
   /// @brief The length of a stored payload.
   uint32_t len{};
 };
+
+/*############################################################################*
+ * Global utilities for verifying arguments
+ *############################################################################*/
+
+/**
+ * @brief Throw `std::invalid_argument` with a given message.
+ *
+ * @param msg An error message.
+ * @throws std::invalid_argument Always.
+ * @note This function is not inlined so that callers keep only comparisons
+ * and branches in their hot paths, which promotes inlining verifiers.
+ */
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] inline void
+ThrowInvalidArgument(  //
+    const char* msg)
+{
+  throw std::invalid_argument{msg};
+}
+
+/**
+ * @tparam T A class of keys or payloads.
+ * @tparam kMaxVarSize The maximum length of variable-length data.
+ * @return The maximum length of the data: `kMaxVarSize` for variable-length
+ * data and `sizeof(T)` otherwise.
+ */
+template <class T, size_t kMaxVarSize>
+constexpr auto
+MaxSize() noexcept  //
+    -> size_t
+{
+  return IsVarLenData<T>() ? kMaxVarSize : sizeof(T);
+}
+
+/**
+ * @brief Check whether a given key length is valid.
+ *
+ * Variable-length keys must have from one to `kMaxVarKeySize` bytes, and
+ * fixed-length keys must have just `sizeof(Key)` bytes.
+ *
+ * @tparam Key A key class.
+ * @tparam kMaxVarKeySize The maximum length of variable-length keys.
+ * @param key_len The length of a target key.
+ * @throws std::invalid_argument if the key length is invalid.
+ */
+template <class Key, size_t kMaxVarKeySize>
+constexpr void
+VerifyKeyLength(  //
+    const size_t key_len)
+{
+  if constexpr (IsVarLenData<Key>()) {
+    if (key_len == 0 || key_len > kMaxVarKeySize) [[unlikely]] {
+      ThrowInvalidArgument("The key length must be in [1, kMaxVarKeySize].");
+    }
+  } else {
+    if (key_len != sizeof(Key)) [[unlikely]] {
+      ThrowInvalidArgument("The key length must be equal to sizeof(Key).");
+    }
+  }
+}
+
+/**
+ * @brief Check whether a given payload length is valid.
+ *
+ * Variable-length payloads must have at most `kMaxVarPaySize` bytes, and
+ * fixed-length payloads must have just `sizeof(Payload)` bytes.
+ *
+ * @tparam Payload A payload class.
+ * @tparam kMaxVarPaySize The maximum length of variable-length payloads.
+ * @param pay_len The length of a target payload.
+ * @throws std::invalid_argument if the payload length is invalid.
+ */
+template <class Payload, size_t kMaxVarPaySize>
+constexpr void
+VerifyPayloadLength(  //
+    const size_t pay_len)
+{
+  if constexpr (IsVarLenData<Payload>()) {
+    if (pay_len > kMaxVarPaySize) [[unlikely]] {
+      ThrowInvalidArgument("The payload length must be in [0, kMaxVarPaySize].");
+    }
+  } else {
+    if (pay_len != sizeof(Payload)) [[unlikely]] {
+      ThrowInvalidArgument("The payload length must be equal to sizeof(Payload).");
+    }
+  }
+}
+
+/**
+ * @brief Check whether given scan keys have valid lengths.
+ *
+ * @tparam Key A key class.
+ * @tparam kMaxVarKeySize The maximum length of variable-length keys.
+ * @param begin_key A begin key of a range scan (if it exists).
+ * @param end_key An end key of a range scan (if it exists).
+ * @throws std::invalid_argument if the length of a given key is invalid.
+ */
+template <class Key, size_t kMaxVarKeySize>
+constexpr void
+VerifyScanKeys(  //
+    const ScanKey<Key>& begin_key,
+    const ScanKey<Key>& end_key)
+{
+  if (begin_key) {
+    VerifyKeyLength<Key, kMaxVarKeySize>(std::get<1>(*begin_key));
+  }
+  if (end_key) {
+    VerifyKeyLength<Key, kMaxVarKeySize>(std::get<1>(*end_key));
+  }
+}
+
+/**
+ * @brief Verify a garbage collector shared with other indexes.
+ *
+ * @tparam GC A class of garbage collectors.
+ * @param gc A garbage collector shared with other indexes.
+ * @return The verified garbage collector.
+ * @throws std::invalid_argument if the garbage collector is `nullptr`.
+ * @note Indexes can call this function in their member initializer lists to
+ * verify a garbage collector before using it.
+ */
+template <class GC>
+[[nodiscard]]
+auto
+VerifyGC(                    //
+    std::shared_ptr<GC> gc)  //
+    -> std::shared_ptr<GC>
+{
+  if (!gc) [[unlikely]] {
+    ThrowInvalidArgument("The garbage collector must not be nullptr.");
+  }
+  return gc;
+}
 
 }  // namespace dbgroup::index
 

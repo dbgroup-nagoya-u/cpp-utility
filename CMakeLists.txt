@@ -7,7 +7,7 @@ endif()
 
 # project information
 project(cpp_utility
-  VERSION "0.21.1"
+  VERSION "0.22.0"
   DESCRIPTION "An open-source C++ utility library for research use."
   LANGUAGES "CXX"
 )
@@ -24,7 +24,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   set(
     DBGROUP_WORD_SIZE
     "8" CACHE STRING
-    "The expected cache line size in bytes."
+    "The expected word size in bytes."
   )
 
   set(
@@ -70,9 +70,6 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   # check SSE support for spinlock hints
   CHECK_INCLUDE_FILE_CXX("x86intrin.h" CPP_UTILITY_HAS_SPINLOCK_HINT)
 
-  # check a header for byteswap functions
-  CHECK_INCLUDE_FILE_CXX("byteswap.h" CPP_UTILITY_HAS_BYTESWAP)
-
   # set the default number of threads if needed
   if ("${DBGROUP_LOGICAL_CORE_NUM}" STREQUAL "")
     message(STATUS "[${PROJECT_NAME}] DBGROUP_LOGICAL_CORE_NUM is not set, so check the number of CPU cores.")
@@ -102,7 +99,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   # Build targets
   #----------------------------------------------------------------------------#
 
-  # build as a header-only library
+  # build as a static library
   add_library(${PROJECT_NAME} STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/stop_watch.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/pessimistic_lock.cpp"
@@ -135,7 +132,6 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
     DBGROUP_MAX_THREAD_NUM=${DBGROUP_MAX_THREAD_NUM}
     DBGROUP_LOGICAL_CORE_NUM=${DBGROUP_LOGICAL_CORE_NUM}
     $<$<BOOL:${CPP_UTILITY_HAS_SPINLOCK_HINT}>:CPP_UTILITY_HAS_SPINLOCK_HINT>
-    $<$<BOOL:${CPP_UTILITY_HAS_BYTESWAP}>:CPP_UTILITY_HAS_BYTESWAP>
     CPP_UTILITY_SPINLOCK_RETRY_NUM=${CPP_UTILITY_SPINLOCK_RETRY_NUM}
     CPP_UTILITY_BACKOFF_TIME=${CPP_UTILITY_BACKOFF_TIME}
   )
