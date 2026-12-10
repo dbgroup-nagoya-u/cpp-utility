@@ -3,6 +3,8 @@
 - [class ZipfDistribution](#class-zipfdistribution)
 - [class ApproxZipfDistribution](#class-approxzipfdistribution)
     - [Example of Usages](#example-of-usages)
+- [class Permutation](#class-permutation)
+    - [Example of Usages](#example-of-usages-1)
 
 ## class ZipfDistribution
 
@@ -83,4 +85,48 @@ The above example outputs thirty random values according to the Zipf distributio
 208
 6
 0
+```
+
+## class Permutation
+
+This class permutes integers in $[\mathit{min}, \mathit{max}]$ pseudo-randomly, that is, it maps each value in the range to a distinct value in the same range. This is useful for removing access locality from workloads: for example, Zipf distributions generate small values (i.e., popular ranks) frequently, so permuting them scatters popular keys over the whole key space as YCSB does.
+
+We use the finalizer of SplitMix64, which consists of bijective steps over $[0, 2^{64})$: XOR with a right-shifted value and multiplication by an odd number. To keep its bijectivity in an arbitrary range, we apply the same steps over $[0, 2^k)$, where $k$ is the bit width of $\mathit{max} - \mathit{min}$, by masking results and scaling the shift amounts to $k$. Then, we apply cycle walking: if a result is out of the range, we mix it again until it returns to the range. Since $2^k$ is less than twice the number of values, the average number of mixing rounds is less than two. A random seed selects a permutation by XORing a key derived from the seed before mixing.
+
+Note that a template `IntType` must be 32/64-bit integers, such as `size_t` and `int64_t`. Unlike Zipf distributions, this class can permute the whole range of `IntType`. The constructor throws `std::runtime_error` if the maximum value is less than the minimum one. This class does not have any cryptographic strength, so do not use it for security purposes.
+
+### Example of Usages
+
+```cpp
+// C++ standard libraries
+#include <iostream>
+#include <random>
+
+// our libraries
+#include <dbgroup/random/permutation.hpp>
+#include <dbgroup/random/zipf.hpp>
+
+auto
+main(  //
+    const int argc,
+    const char *argv[])  //
+    -> int
+{
+  constexpr size_t kMin = 0;
+  constexpr size_t kMax = 1000;
+  constexpr double skew = 1.0;
+  constexpr size_t kSeed = 0;
+
+  // create a Zipf distribution, its permutation, and a random number generator
+  ::dbgroup::random::ApproxZipfDistribution zipf{kMin, kMax, skew};
+  ::dbgroup::random::Permutation perm{kMin, kMax, kSeed};
+  std::mt19937_64 rand_engine{std::random_device{}()};
+
+  // get samples whose popular values are scattered over [kMin, kMax]
+  for (size_t i = 0; i < 30; ++i) {
+    std::cout << perm(zipf(rand_engine)) << std::endl;
+  }
+
+  return 0;
+}
 ```
