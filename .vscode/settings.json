@@ -90,6 +90,7 @@
     "constexpr",
     "cout",
     "cstddef",
+    "cstdint",
     "ctest",
     "dbgroup",
     "DCMAKE",
@@ -129,7 +130,8 @@
     "Wextra",
     "xmmintrin",
     "YCSB",
-    "zipf"
+    "zipf",
+    "Zipfian"
   ],
   "files.associations": {
     "fstream": "cpp",

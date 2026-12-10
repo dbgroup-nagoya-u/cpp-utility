@@ -7,6 +7,8 @@
     - [Example of Usages](#example-of-usages-1)
 - [class SplitMix64](#class-splitmix64)
     - [Example of Usages](#example-of-usages-2)
+- [Key Selectors](#key-selectors)
+    - [Example of Usages](#example-of-usages-3)
 
 ## class ZipfDistribution
 
@@ -162,6 +164,62 @@ main(  //
   for (size_t i = 0; i < 10; ++i) {
     std::cout << zipf(rand_engine) << std::endl;
   }
+
+  return 0;
+}
+```
+
+## Key Selectors
+
+Key selectors decide which records are accessed in workloads. We provide two kinds of selectors according to whether a dataset changes during benchmarking. Both kinds are thread-safe because they do not have mutable state, so threads can share a selector and use their own random number generators.
+
+- `StaticKeySelectorClass`: selectors for static datasets (e.g., YCSB-A/B/C). The call operator `selector(g)` returns a position in $[0, \mathit{key\_num})$ of a dataset, where all the keys in the dataset have been loaded.
+- `GrowingKeySelectorClass`: selectors for growing datasets (e.g., YCSB-D/E). The call operator `selector(g, count)` returns an ID in $[0, \mathit{count})$ of records ordered by their insertion, where $\mathit{count}$ is the current number of records (e.g., given by `::dbgroup::benchmark::AcknowledgedCounter`). The ID can be mapped to a key in a dataset by using `Permutation`, as inserted records are.
+
+| Class | Static | Growing | Description |
+|:--|:-:|:-:|:--|
+| `UniformKeySelector` | ✓ | ✓ | Choose records uniformly. |
+| `ZipfianKeySelector` | ✓ | | Choose records according to Zipf's law with locality: the $r$-th popular key is at the position $\mathit{offset} + r$ (modulo $\mathit{key\_num}$). The offset is zero by default (i.e., the head of a dataset is popular) or derived from a given seed. If a dataset is sorted, popular keys are adjacent in the key space. |
+| `ScrambledZipfianKeySelector` | ✓ | ✓ | Choose records according to Zipf's law without locality: popularity ranks are scattered by `Permutation` as the scrambled Zipfian distribution in YCSB. For growing datasets, it fixes the domain to $[0, \mathit{key\_num})$ and chooses again if a chosen ID has not been inserted, so the popularity of each record does not change as a dataset grows. The average number of trials is $\mathit{key\_num} / \mathit{count}$, so set $\mathit{key\_num}$ to the maximum count reached during benchmarking. |
+| `LatestKeySelector` | | ✓ | Choose recently inserted records frequently according to Zipf's law as the latest distribution in YCSB. Truncating a Zipf distribution over $[0, \mathit{max\_count})$ to $[0, \mathit{count})$ yields the Zipf distribution over $[0, \mathit{count})$, so this class gives an exact distribution for any count. |
+
+The default skew parameter is `kDefaultKeySkew` (i.e., 1.0). All the Zipfian selectors use `ApproxZipfDistribution`, so they can be constructed in constant time and space regardless of the number of keys.
+
+### Example of Usages
+
+```cpp
+// C++ standard libraries
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+#include <vector>
+
+// our libraries
+#include <dbgroup/random/key_selector.hpp>
+#include <dbgroup/random/permutation.hpp>
+#include <dbgroup/random/splitmix64.hpp>
+
+auto
+main(  //
+    const int argc,
+    const char *argv[])  //
+    -> int
+{
+  constexpr uint64_t kKeyNum = 1000;
+  constexpr uint64_t kCount = 500;  // the number of currently inserted records
+  const std::vector<uint64_t> dataset(kKeyNum, 0);  // a sorted dataset
+
+  ::dbgroup::random::SplitMix64 rand_engine{0};
+
+  // YCSB-A/B/C: choose positions in a static dataset with/without locality
+  const ::dbgroup::random::ZipfianKeySelector local{kKeyNum};
+  const ::dbgroup::random::ScrambledZipfianKeySelector scattered{kKeyNum};
+  std::cout << dataset[local(rand_engine)] << dataset[scattered(rand_engine)] << std::endl;
+
+  // YCSB-D: choose recently inserted records and map them to keys
+  const ::dbgroup::random::LatestKeySelector latest{kKeyNum};
+  const ::dbgroup::random::Permutation<uint64_t> to_pos{0, kKeyNum - 1, 1};
+  std::cout << dataset[to_pos(latest(rand_engine, kCount))] << std::endl;
 
   return 0;
 }
