@@ -87,6 +87,7 @@
     "bulkloading",
     "byteswap",
     "Chlebus",
+    "chrono",
     "constexpr",
     "cout",
     "cstddef",
