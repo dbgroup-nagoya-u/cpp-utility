@@ -101,6 +101,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
 
   # build as a static library
   add_library(${PROJECT_NAME} STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/acknowledged_counter.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/stop_watch.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/pessimistic_lock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/optimistic_lock.cpp"

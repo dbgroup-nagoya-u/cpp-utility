@@ -120,6 +120,7 @@
     "qnodes",
     "RELWITHDEBINFO",
     "STREQUAL",
+    "unacked",
     "Wextra",
     "xmmintrin",
     "zipf"
