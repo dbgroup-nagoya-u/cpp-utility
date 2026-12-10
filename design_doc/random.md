@@ -9,6 +9,8 @@
     - [Example of Usages](#example-of-usages-2)
 - [Key Selectors](#key-selectors)
     - [Example of Usages](#example-of-usages-3)
+- [class RatioSelector](#class-ratioselector)
+    - [Example of Usages](#example-of-usages-4)
 
 ## class ZipfDistribution
 
@@ -220,6 +222,60 @@ main(  //
   const ::dbgroup::random::LatestKeySelector latest{kKeyNum};
   const ::dbgroup::random::Permutation<uint64_t> to_pos{0, kKeyNum - 1, 1};
   std::cout << dataset[to_pos(latest(rand_engine, kCount))] << std::endl;
+
+  return 0;
+}
+```
+
+## class RatioSelector
+
+This class selects candidates (e.g., operation types) according to given ratios. Ratios do not need to be normalized (e.g., `{50, 50}` is equivalent to `{0.5, 0.5}`), and candidates with zero ratios are never selected. The constructor throws `std::runtime_error` if a ratio is negative or not finite, or no candidates have positive ratios.
+
+- `operator()` selects a candidate randomly by using a given random number generator. This class converts ratios into 64-bit thresholds, so it selects a candidate by comparing integers if a generator covers all the 64-bit integers (e.g., `SplitMix64` and `std::mt19937_64`).
+- `SelectForThread` assigns candidates to threads deterministically according to the ratios (e.g., with ratios `{1, 3}` and four threads, thread 0 gets the first candidate and the others get the second one). This is useful for workloads where each thread executes one type of operations, such as dedicated readers and writers.
+- `GetCandidates` returns the candidates with positive ratios, which is useful for checking whether a target supports all the selected operations.
+
+This class does not have mutable state, so threads can share a selector and use their own random number generators.
+
+### Example of Usages
+
+```cpp
+// C++ standard libraries
+#include <cstddef>
+#include <cstdint>
+#include <iostream>
+
+// our libraries
+#include <dbgroup/random/ratio_selector.hpp>
+#include <dbgroup/random/splitmix64.hpp>
+
+enum OPType : uint8_t {
+  kRead,
+  kScan,
+  kUpdate,
+};
+
+auto
+main(  //
+    const int argc,
+    const char *argv[])  //
+    -> int
+{
+  // YCSB-A-like ratios (scans are never selected)
+  const ::dbgroup::random::RatioSelector<OPType> selector{
+      {{kRead, 50}, {kScan, 0}, {kUpdate, 50}}};
+
+  ::dbgroup::random::SplitMix64 rand_engine{0};
+  for (size_t i = 0; i < 10; ++i) {
+    std::cout << static_cast<int>(selector(rand_engine)) << " ";
+  }
+  std::cout << "\n";
+
+  // assign operation types to four threads (two readers and two updaters)
+  for (size_t tid = 0; tid < 4; ++tid) {
+    std::cout << static_cast<int>(selector.SelectForThread(tid, 4)) << " ";
+  }
+  std::cout << "\n";
 
   return 0;
 }
