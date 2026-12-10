@@ -42,7 +42,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   set(
     DBGROUP_MAX_THREAD_NUM
     "" CACHE STRING
-    "The maximum number of worker threads (twice the number of logical cores if not set)."
+    "The maximum number of worker threads (twice the number of logical cores, at least 32, if not set)."
   )
 
   set(
@@ -91,8 +91,14 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
 
   # set the default maximum number of threads if needed
   if("${DBGROUP_MAX_THREAD_NUM}" STREQUAL "")
+    # use at least 32 threads because some environments (e.g., GitHub Actions) have few cores
     math(EXPR DBGROUP_MAX_THREAD_NUM "2 * ${DBGROUP_LOGICAL_CORE_NUM}")
-    message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use twice the number of cores: ${DBGROUP_MAX_THREAD_NUM}")
+    if(DBGROUP_MAX_THREAD_NUM LESS 32)
+      set(DBGROUP_MAX_THREAD_NUM "32")
+      message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use ${DBGROUP_MAX_THREAD_NUM} as default.")
+    else()
+      message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use twice the number of cores (${DBGROUP_MAX_THREAD_NUM}) as default.")
+    endif()
   endif()
 
   #----------------------------------------------------------------------------#

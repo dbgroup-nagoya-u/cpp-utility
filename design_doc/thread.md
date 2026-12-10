@@ -8,7 +8,7 @@
 
 This class manages thread IDs in a single process and has the following APIs.
 
-The `IDManager::GetThreadID` function returns a unique thread ID in [0, `IDManager::GetMaxThreadNum()`). Since the assigned thread ID is maintained in the thread's local storage, this function always returns the same ID for the same thread, and the ID is released when the thread exits. The maximum number of threads is initialized with `DBGROUP_MAX_THREAD_NUM` (twice the number of logical cores if it is not specified), and you can change it using the `IDManager::SetMaxThreadNum` function during process initialization. If all IDs are reserved, `IDManager::GetThreadID` throws `std::range_error`.
+The `IDManager::GetThreadID` function returns a unique thread ID in [0, `IDManager::GetMaxThreadNum()`). Since the assigned thread ID is maintained in the thread's local storage, this function always returns the same ID for the same thread, and the ID is released when the thread exits. The maximum number of threads is initialized with `DBGROUP_MAX_THREAD_NUM` (twice the number of logical cores, but at least 32, if it is not specified), and you can change it using the `IDManager::SetMaxThreadNum` function during process initialization. If all IDs are reserved, `IDManager::GetThreadID` throws `std::range_error`.
 
 The `IDManager::IsReserved` function checks whether a living thread reserves a given thread ID. Since any thread can call this function, it is useful for checking the aliveness of owners of thread-local resources indexed by thread IDs. Note that the result may be stale if a thread with the given ID is starting or exiting concurrently.
 
