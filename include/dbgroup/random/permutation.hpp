@@ -26,6 +26,9 @@
 #include <stdexcept>
 #include <type_traits>
 
+// local sources
+#include "dbgroup/random/splitmix64.hpp"
+
 namespace dbgroup::random
 {
 /**
@@ -79,15 +82,12 @@ class Permutation
     // scale the shift amounts of SplitMix64 to the bit width of the range
     const auto width = std::max<uint64_t>(static_cast<uint64_t>(std::bit_width(range_)), 1);
     mask_ = width == kWordBits ? ~uint64_t{0} : (uint64_t{1} << width) - 1;
-    shift1_ = std::max<uint64_t>(width * kShift1 / kWordBits, 1);
-    shift2_ = std::max<uint64_t>(width * kShift2 / kWordBits, 1);
-    shift3_ = std::max<uint64_t>(width * kShift3 / kWordBits, 1);
+    shift1_ = std::max<uint64_t>(width * SplitMix64::kShift1 / kWordBits, 1);
+    shift2_ = std::max<uint64_t>(width * SplitMix64::kShift2 / kWordBits, 1);
+    shift3_ = std::max<uint64_t>(width * SplitMix64::kShift3 / kWordBits, 1);
 
-    // derive a key from the seed in the same way as SplitMix64
-    auto key = seed + kGoldenGamma;
-    key = (key ^ (key >> kShift1)) * kMul1;
-    key = (key ^ (key >> kShift2)) * kMul2;
-    key_ = (key ^ (key >> kShift3)) & mask_;
+    // derive a key from the seed by using SplitMix64
+    key_ = SplitMix64{seed}() & mask_;
   }
 
   constexpr Permutation(const Permutation&) = default;
@@ -142,24 +142,6 @@ class Permutation
   /// @brief The number of bits in a word.
   static constexpr uint64_t kWordBits = 64;
 
-  /// @brief The increment of the SplitMix64 state.
-  static constexpr uint64_t kGoldenGamma = 0x9e3779b97f4a7c15ULL;
-
-  /// @brief The first multiplier of the SplitMix64 finalizer.
-  static constexpr uint64_t kMul1 = 0xbf58476d1ce4e5b9ULL;
-
-  /// @brief The second multiplier of the SplitMix64 finalizer.
-  static constexpr uint64_t kMul2 = 0x94d049bb133111ebULL;
-
-  /// @brief The first shift amount of the SplitMix64 finalizer.
-  static constexpr uint64_t kShift1 = 30;
-
-  /// @brief The second shift amount of the SplitMix64 finalizer.
-  static constexpr uint64_t kShift2 = 27;
-
-  /// @brief The third shift amount of the SplitMix64 finalizer.
-  static constexpr uint64_t kShift3 = 31;
-
   /*##########################################################################*
    * Internal utilities
    *##########################################################################*/
@@ -177,8 +159,8 @@ class Permutation
       -> uint64_t
   {
     x ^= key_;
-    x = ((x ^ (x >> shift1_)) * kMul1) & mask_;
-    x = ((x ^ (x >> shift2_)) * kMul2) & mask_;
+    x = ((x ^ (x >> shift1_)) * SplitMix64::kMul1) & mask_;
+    x = ((x ^ (x >> shift2_)) * SplitMix64::kMul2) & mask_;
     return x ^ (x >> shift3_);
   }
 

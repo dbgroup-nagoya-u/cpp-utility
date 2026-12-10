@@ -5,6 +5,8 @@
     - [Example of Usages](#example-of-usages)
 - [class Permutation](#class-permutation)
     - [Example of Usages](#example-of-usages-1)
+- [class SplitMix64](#class-splitmix64)
+    - [Example of Usages](#example-of-usages-2)
 
 ## class ZipfDistribution
 
@@ -125,6 +127,40 @@ main(  //
   // get samples whose popular values are scattered over [kMin, kMax]
   for (size_t i = 0; i < 30; ++i) {
     std::cout << perm(zipf(rand_engine)) << std::endl;
+  }
+
+  return 0;
+}
+```
+
+## class SplitMix64
+
+This class is a pseudo-random number generator based on SplitMix64 proposed by Steele et al. It has only 64-bit state and is much faster and smaller than `std::mt19937_64`. Its period is $2^{64}$, which is sufficient for generating workloads. This class satisfies `std::uniform_random_bit_generator`, so it can be used with distributions in the standard library and this library.
+
+### Example of Usages
+
+```cpp
+// C++ standard libraries
+#include <cstddef>
+#include <iostream>
+
+// our libraries
+#include <dbgroup/random/splitmix64.hpp>
+#include <dbgroup/random/zipf.hpp>
+
+auto
+main(  //
+    const int argc,
+    const char *argv[])  //
+    -> int
+{
+  constexpr size_t kSeed = 0;
+
+  // use the generator with a Zipf distribution
+  ::dbgroup::random::SplitMix64 rand_engine{kSeed};
+  ::dbgroup::random::ApproxZipfDistribution<size_t> zipf{0, 1000, 1.0};
+  for (size_t i = 0; i < 10; ++i) {
+    std::cout << zipf(rand_engine) << std::endl;
   }
 
   return 0;
