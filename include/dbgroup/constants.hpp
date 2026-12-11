@@ -157,8 +157,15 @@ static_assert(std::has_single_bit(kVMPageSize), "The virtual page size must be a
 /// @brief The number of logical cores.
 constexpr size_t kLogicalCoreNum = static_cast<size_t>(DBGROUP_LOGICAL_CORE_NUM);
 
-/// @brief The capacity of threads used in a process.
-constexpr size_t kMaxThreadCapacity{kVMPageSize};
+/// @brief The maximum number of threads given at compile time.
+constexpr size_t kDefaultMaxThreadNum = static_cast<size_t>(DBGROUP_MAX_THREAD_NUM);
+
+/// @brief The capacity of threads used in a process (the virtual page size, or
+/// a multiple of it that covers the maximum number of threads).
+constexpr size_t kMaxThreadCapacity =
+    (kDefaultMaxThreadNum <= kVMPageSize)
+        ? kVMPageSize
+        : (kDefaultMaxThreadNum + kVMPageSize - 1) & ~(kVMPageSize - 1);
 
 /*############################################################################*
  * Global utilities for constants

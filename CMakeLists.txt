@@ -42,7 +42,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   set(
     DBGROUP_MAX_THREAD_NUM
     "" CACHE STRING
-    "The maximum number of worker threads (twice the number of logical cores, at least 32, if not set)."
+    "The maximum number of worker threads (twice the number of logical cores, at least 32, if not set). The capacity of thread IDs is enlarged if this exceeds the virtual page size."
   )
 
   set(

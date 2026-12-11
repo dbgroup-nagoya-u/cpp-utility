@@ -24,7 +24,7 @@ sudo apt update && sudo apt install -y build-essential cmake
 - `DBGROUP_WORD_SIZE`: The expected cache line size in bytes (default `8`).
 - `DBGROUP_CACHE_LINE_SIZE`: The expected cache line size in bytes (default `64`).
 - `DBGROUP_VIRTUAL_PAGE_SIZE`: The expected page size of virtual memory in bytes (default `4096`).
-- `DBGROUP_MAX_THREAD_NUM`: The maximum number of worker threads (defaults to the number of logical cores x2, but at least 32).
+- `DBGROUP_MAX_THREAD_NUM`: The maximum number of worker threads (defaults to the number of logical cores x2, but at least 32). The capacity of thread IDs (i.e., the upper limit of `IDManager::SetMaxThreadNum`) is `DBGROUP_VIRTUAL_PAGE_SIZE`, and it is enlarged to a multiple of `DBGROUP_VIRTUAL_PAGE_SIZE` if this value exceeds it.
 - `CPP_UTILITY_SPINLOCK_RETRY_NUM`: The number of spinlock retries (default `10`).
 - `CPP_UTILITY_BACKOFF_TIME`: A back-off time interval in microseconds (default `10`).
 
