@@ -205,6 +205,10 @@ class AcknowledgedCounter
   /// @brief A bitmask for checking the clock once per 64 calls of `GetCount`.
   static constexpr uint64_t kCheckMask = 63;
 
+  /// @brief A sentinel of the last synchronization time for indicating no
+  /// synchronization, so that the first refresh always synchronizes the count.
+  static constexpr int64_t kNeverSynchronized = 0;
+
   /*##########################################################################*
    * Internal classes
    *##########################################################################*/
@@ -223,22 +227,22 @@ class AcknowledgedCounter
     std::atomic<uint64_t> unacked{kNone};
 
     /// @brief The next ID to be issued in a reserved block.
-    uint64_t next{0};
+    uint64_t next{};
 
     /// @brief The end of a reserved block (exclusive).
-    uint64_t end{0};
+    uint64_t end{};
 
     /// @brief A thread-local cache of the count.
-    uint64_t cached_count{0};
+    uint64_t cached_count{};
 
     /// @brief The number of `GetCount` calls.
-    uint64_t call_cnt{0};
+    uint64_t call_cnt{};
 
     /// @brief The last time when this thread refreshed its cache.
     Clock_t::time_point last_refresh{};
 
     /// @brief A flag for indicating an issued ID is not acknowledged.
-    bool pending{false};
+    bool pending{};
   };
 
   /*##########################################################################*
@@ -277,22 +281,22 @@ class AcknowledgedCounter
    *##########################################################################*/
 
   /// @brief The next ID to be reserved.
-  alignas(kCacheLineSize) std::atomic<uint64_t> head_{0};
+  alignas(kCacheLineSize) std::atomic<uint64_t> head_{};
 
   /// @brief The latest synchronized count.
-  alignas(kCacheLineSize) std::atomic<uint64_t> count_{0};
+  alignas(kCacheLineSize) std::atomic<uint64_t> count_{};
 
   /// @brief The last synchronization time in nanoseconds.
-  std::atomic<int64_t> last_sync_{0};
+  std::atomic<int64_t> last_sync_{kNeverSynchronized};
 
   /// @brief The upper bound of IDs to be issued (exclusive).
-  alignas(kCacheLineSize) uint64_t max_count_{0};
+  alignas(kCacheLineSize) uint64_t max_count_{};
 
   /// @brief The number of worker threads.
-  size_t thread_num_{0};
+  size_t thread_num_{};
 
   /// @brief The number of IDs reserved by a thread at once.
-  uint64_t block_size_{0};
+  uint64_t block_size_{};
 
   /// @brief An interval for synchronizing the count.
   std::chrono::nanoseconds sync_interval_{};

@@ -1137,7 +1137,7 @@ class LockFixture : public ::testing::Test
 
   Lock lock_{};
 
-  size_t counter_{0};
+  size_t counter_{};
 
   std::thread t_{};
 };

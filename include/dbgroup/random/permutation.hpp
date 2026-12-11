@@ -179,16 +179,16 @@ class Permutation
    *##########################################################################*/
 
   /// @brief The minimum value to be permuted.
-  IntType min_{0};
+  IntType min_{};
 
   /// @brief The difference between the maximum and minimum values.
-  uint64_t range_{0};
+  uint64_t range_{};
 
   /// @brief A bitmask for computing values modulo 2^k.
   uint64_t mask_{1};
 
   /// @brief A key derived from a random seed.
-  uint64_t key_{0};
+  uint64_t key_{};
 
   /// @brief The first shift amount scaled to the bit width.
   uint64_t shift1_{1};

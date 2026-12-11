@@ -253,7 +253,7 @@ class PhaseTracker
    *##########################################################################*/
 
   /// @brief A schedule shared among threads.
-  PhaseSchedule* schedule_{nullptr};
+  PhaseSchedule* schedule_{};
 
   /// @brief The number of calls for reading the clock once.
   uint64_t check_interval_{kDefaultCheckInterval};
@@ -262,19 +262,19 @@ class PhaseTracker
   uint64_t remaining_{1};
 
   /// @brief The number of phases.
-  size_t phase_num_{0};
+  size_t phase_num_{};
 
   /// @brief The current phase.
-  size_t phase_{0};
+  size_t phase_{};
 
   /// @brief A flag for indicating the start time has been fetched.
-  bool started_{false};
+  bool started_{};
 
   /// @brief The start time of the schedule.
   Clock_t::time_point start_{};
 
   /// @brief The elapsed time from the start as of the last clock reading.
-  std::chrono::nanoseconds elapsed_{0};
+  std::chrono::nanoseconds elapsed_{};
 };
 
 }  // namespace dbgroup::benchmark

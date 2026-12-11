@@ -142,7 +142,7 @@ class SplitMix64
    *##########################################################################*/
 
   /// @brief The internal state.
-  uint64_t state_{0};
+  uint64_t state_{};
 };
 
 }  // namespace dbgroup::random
