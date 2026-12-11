@@ -84,6 +84,25 @@ TEST(  //
 
 TEST(  //
     StopWatchTest,
+    StopReturnsEndTimeOfMeasurement)
+{
+  using Clock_t = StopWatch::Clock_t;
+  StopWatch sw{};
+  const auto before = Clock_t::now();
+  sw.Start();
+  std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  const auto end = sw.Stop();
+  const auto after = Clock_t::now();
+
+  EXPECT_LE(before, end);
+  EXPECT_LE(end, after);
+  // the measured duration is within [before, end]
+  const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(end - before);
+  EXPECT_GE(static_cast<size_t>(elapsed.count()), sw.GetExecTime());
+}
+
+TEST(  //
+    StopWatchTest,
     ZeroItemsAreRegardedAsOne)
 {
   StopWatch sw{};

@@ -38,13 +38,14 @@ namespace dbgroup::benchmark
  */
 class StopWatch
 {
+ public:
   /*##########################################################################*
-   * Type aliases
+   * Public types
    *##########################################################################*/
 
+  /// @brief A clock for measurements.
   using Clock_t = ::std::chrono::steady_clock;
 
- public:
   /*##########################################################################*
    * Internal constants
    *##########################################################################*/
@@ -120,6 +121,8 @@ class StopWatch
    *
    * @param cnt The number of items processed by the measured operation (e.g.,
    * records read by a scan operation in indexes).
+   * @return The end time of the measurement, which callers can use without
+   * reading the clock again (e.g., for switching time intervals).
    * @note The average latency per item (i.e., the measured time divided by
    * `cnt`) is recorded with the weight of `cnt`, so that operations processing
    * different numbers of items can be compared intuitively. Zero is regarded as
@@ -128,8 +131,9 @@ class StopWatch
    * function multiple times without the corresponding` Start`, the logged
    * execution time will be doubly counted.
    */
-  void Stop(  //
-      size_t cnt = 1) noexcept;
+  auto Stop(                    //
+      size_t cnt = 1) noexcept  //
+      -> Clock_t::time_point;
 
   /**
    * @param q A target quantile value.
