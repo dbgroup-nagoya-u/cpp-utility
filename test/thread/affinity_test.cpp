@@ -237,15 +237,15 @@ TEST(AffinityTest, AMDLikeTopologyIsPlacedByLLCGroups)
 {
   const FakeSysfs sysfs{};
   CreateAMDLike(sysfs);
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), Range(0, 15));
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), Range(0, 15));
 
-  ASSERT_EQ(topo.GetCPUs().size(), 16);
-  EXPECT_EQ(topo.GetCPUs()[5].llc, 4);
-  EXPECT_EQ(topo.GetCPUs()[9].smt_rank, 1);
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact), Range(0, 15));
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter),
+  ASSERT_EQ(topology.GetCPUs().size(), 16);
+  EXPECT_EQ(topology.GetCPUs()[5].llc, 4);
+  EXPECT_EQ(topology.GetCPUs()[9].smt_rank, 1);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact), Range(0, 15));
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter),
             (IDs{0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15}));
-  EXPECT_TRUE(topo.GetPlacement(AffinityPolicy::kNone).empty());
+  EXPECT_TRUE(topology.GetPlacement(AffinityPolicy::kNone).empty());
 }
 
 TEST(AffinityTest, MultiNodeAMDLikeTopologyAlternatesNodesInScatter)
@@ -258,11 +258,11 @@ TEST(AffinityTest, MultiNodeAMDLikeTopologyAlternatesNodesInScatter)
   }
   sysfs.AddNode(0, "0-3");
   sysfs.AddNode(1, "4-7");
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), Range(0, 7));
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), Range(0, 7));
 
-  EXPECT_EQ(topo.GetCPUs()[6].node, 1);
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact), Range(0, 7));
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter), (IDs{0, 4, 2, 6, 1, 5, 3, 7}));
+  EXPECT_EQ(topology.GetCPUs()[6].node, 1);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact), Range(0, 7));
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter), (IDs{0, 4, 2, 6, 1, 5, 3, 7}));
 }
 
 TEST(AffinityTest, IntelLikeTopologyFillsSocketsInCompact)
@@ -276,11 +276,11 @@ TEST(AffinityTest, IntelLikeTopologyFillsSocketsInCompact)
   }
   sysfs.AddNode(0, "0,2,4,6,8,10,12,14");
   sysfs.AddNode(1, "1,3,5,7,9,11,13,15");
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), Range(0, 15));
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), Range(0, 15));
 
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact),
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact),
             (IDs{0, 2, 4, 6, 1, 3, 5, 7, 8, 10, 12, 14, 9, 11, 13, 15}));
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter), Range(0, 15));
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter), Range(0, 15));
 }
 
 TEST(AffinityTest, HybridTopologyUsesPerformanceCoresFirst)
@@ -294,12 +294,12 @@ TEST(AffinityTest, HybridTopologyUsesPerformanceCoresFirst)
     sysfs.AddCPU(id, "0", std::to_string(id), "0-11");
   }
   sysfs.SetEfficientCores("8-11");
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), Range(0, 11));
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), Range(0, 11));
 
-  EXPECT_TRUE(topo.GetCPUs()[8].is_efficient);
+  EXPECT_TRUE(topology.GetCPUs()[8].is_efficient);
   const IDs expected{0, 2, 4, 6, 8, 9, 10, 11, 1, 3, 5, 7};
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact), expected);
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter), expected);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact), expected);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter), expected);
 }
 
 TEST(AffinityTest, PackagesAreUsedAsLLCGroupsWithoutCaches)
@@ -308,25 +308,25 @@ TEST(AffinityTest, PackagesAreUsedAsLLCGroupsWithoutCaches)
   for (size_t id = 0; id < 4; ++id) {
     sysfs.AddCPU(id, std::to_string(id / 2), std::to_string(id % 2), "");
   }
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), Range(0, 3));
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), Range(0, 3));
 
-  EXPECT_EQ(topo.GetCPUs()[3].llc, 2);
-  EXPECT_EQ(topo.GetCPUs()[3].node, 0);
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact), Range(0, 3));
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter), (IDs{0, 2, 1, 3}));
+  EXPECT_EQ(topology.GetCPUs()[3].llc, 2);
+  EXPECT_EQ(topology.GetCPUs()[3].node, 0);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact), Range(0, 3));
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter), (IDs{0, 2, 1, 3}));
 }
 
 TEST(AffinityTest, OnlyAllowedCPUsArePlaced)
 {
   const FakeSysfs sysfs{};
   CreateAMDLike(sysfs);
-  const auto& topo = CPUTopology::Load(sysfs.GetRoot(), IDs{11, 10, 9, 8, 5, 4, 4});
+  const auto& topology = CPUTopology::Load(sysfs.GetRoot(), IDs{11, 10, 9, 8, 5, 4, 4});
 
   // SMT siblings become the first logical CPUs if their cores are disallowed
-  ASSERT_EQ(topo.GetCPUs().size(), 6);
-  EXPECT_EQ(topo.GetCPUs()[2].smt_rank, 0);
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kCompact), (IDs{8, 9, 10, 11, 4, 5}));
-  EXPECT_EQ(topo.GetPlacement(AffinityPolicy::kScatter), (IDs{8, 4, 9, 5, 10, 11}));
+  ASSERT_EQ(topology.GetCPUs().size(), 6);
+  EXPECT_EQ(topology.GetCPUs()[2].smt_rank, 0);
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kCompact), (IDs{8, 9, 10, 11, 4, 5}));
+  EXPECT_EQ(topology.GetPlacement(AffinityPolicy::kScatter), (IDs{8, 4, 9, 5, 10, 11}));
 }
 
 TEST(AffinityTest, UnavailableTopologyIsEmpty)
@@ -356,11 +356,11 @@ TEST(AffinityTest, PoliciesHaveNames)
 #ifdef __linux__
 TEST(AffinityTest, ThreadsArePinnedToAllowedCPUs)
 {
-  const auto& topo = CPUTopology::Load();
-  ASSERT_FALSE(topo.GetCPUs().empty());
+  const auto& topology = CPUTopology::Load();
+  ASSERT_FALSE(topology.GetCPUs().empty());
   for (const auto policy : {AffinityPolicy::kCompact, AffinityPolicy::kScatter}) {
-    auto placement = topo.GetPlacement(policy);
-    ASSERT_EQ(placement.size(), topo.GetCPUs().size());
+    auto placement = topology.GetPlacement(policy);
+    ASSERT_EQ(placement.size(), topology.GetCPUs().size());
 
     // each thread runs on its CPU
     for (const auto id : placement) {
@@ -375,7 +375,7 @@ TEST(AffinityTest, ThreadsArePinnedToAllowedCPUs)
     // a placement is a permutation of allowed CPUs
     std::ranges::sort(placement);
     for (size_t i = 0; i < placement.size(); ++i) {
-      EXPECT_EQ(placement[i], topo.GetCPUs()[i].id);
+      EXPECT_EQ(placement[i], topology.GetCPUs()[i].id);
     }
   }
 }
