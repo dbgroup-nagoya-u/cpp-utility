@@ -39,11 +39,11 @@ namespace
 /// @brief A bool array for managing reservation states of thread IDs.
 alignas(kVMPageSize) std::atomic_bool _id_vec[kMaxThreadCapacity] = {};  // NOLINT
 
-static_assert(DBGROUP_MAX_THREAD_NUM <= kMaxThreadCapacity,
+static_assert(kDefaultMaxThreadNum <= kMaxThreadCapacity,
               "DBGROUP_MAX_THREAD_NUM must not exceed the thread capacity.");
 
 /// @brief The maximum number of worker threads.
-std::atomic_size_t _max_thread_num{static_cast<size_t>(DBGROUP_MAX_THREAD_NUM)};  // NOLINT
+std::atomic_size_t _max_thread_num{kDefaultMaxThreadNum};  // NOLINT
 
 /// @brief A flag for indicating the current thread has released its ID at exit.
 thread_local bool _id_released = false;  // NOLINT

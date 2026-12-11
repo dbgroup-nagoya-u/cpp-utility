@@ -7,7 +7,7 @@ endif()
 
 # project information
 project(cpp_utility
-  VERSION "0.22.0"
+  VERSION "0.23.0"
   DESCRIPTION "An open-source C++ utility library for research use."
   LANGUAGES "CXX"
 )
@@ -42,7 +42,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
   set(
     DBGROUP_MAX_THREAD_NUM
     "" CACHE STRING
-    "The maximum number of worker threads (twice the number of logical cores if not set)."
+    "The maximum number of worker threads (twice the number of logical cores, at least 32, if not set). The capacity of thread IDs is enlarged if this exceeds the virtual page size."
   )
 
   set(
@@ -91,8 +91,14 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
 
   # set the default maximum number of threads if needed
   if("${DBGROUP_MAX_THREAD_NUM}" STREQUAL "")
+    # use at least 32 threads because some environments (e.g., GitHub Actions) have few cores
     math(EXPR DBGROUP_MAX_THREAD_NUM "2 * ${DBGROUP_LOGICAL_CORE_NUM}")
-    message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use twice the number of cores: ${DBGROUP_MAX_THREAD_NUM}")
+    if(DBGROUP_MAX_THREAD_NUM LESS 32)
+      set(DBGROUP_MAX_THREAD_NUM "32")
+      message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use ${DBGROUP_MAX_THREAD_NUM} as default.")
+    else()
+      message(STATUS "[${PROJECT_NAME}] DBGROUP_MAX_THREAD_NUM is not set, so use twice the number of cores (${DBGROUP_MAX_THREAD_NUM}) as default.")
+    endif()
   endif()
 
   #----------------------------------------------------------------------------#
@@ -101,6 +107,8 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
 
   # build as a static library
   add_library(${PROJECT_NAME} STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/acknowledged_counter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/phase_schedule.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/stop_watch.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/pessimistic_lock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/optimistic_lock.cpp"
@@ -109,6 +117,7 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/omcs_lock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/component/queue_node_holder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/random/zipf.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/affinity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/id_manager.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/epoch_manager.cpp"
   )

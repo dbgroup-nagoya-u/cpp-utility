@@ -80,9 +80,10 @@ StopWatch::Start() noexcept
   std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
-void
-StopWatch::Stop(  //
-    const size_t cnt) noexcept
+auto
+StopWatch::Stop(                //
+    const size_t cnt) noexcept  //
+    -> Clock_t::time_point
 {
   using NS = std::chrono::nanoseconds;
 
@@ -113,6 +114,7 @@ StopWatch::Stop(  //
     pos = std::min(static_cast<uint32_t>(std::ceil(std::log(avg) / denom)), kBinNum - 1);
   }
   bins_[pos] += item_num;
+  return et;
 }
 
 auto

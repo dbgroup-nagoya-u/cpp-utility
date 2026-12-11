@@ -154,13 +154,13 @@ class ZipfDistribution
    *##########################################################################*/
 
   /// @brief The minimum value to be generated.
-  IntType min_{0};
+  IntType min_{};
 
   /// @brief The maximum value to be generated.
-  IntType max_{0};
+  IntType max_{};
 
   /// @brief A skew parameter (zero means uniform distribution).
-  double alpha_{0.0};
+  double alpha_{};
 
   /// @brief A cumulative distribution function according to Zipf's law.
   std::vector<double> zipf_cdf_{};
@@ -348,13 +348,13 @@ class ApproxZipfDistribution
    *##########################################################################*/
 
   /// @brief The minimum value to be generated.
-  IntType min_{0};
+  IntType min_{};
 
   /// @brief The maximum value to be generated.
-  IntType max_{0};
+  IntType max_{};
 
   /// @brief A skew parameter (zero means uniform distribution).
-  double alpha_{0.0};
+  double alpha_{};
 
   /// @brief The number of bins in this Zipf distribution.
   uint64_t n_{1};
