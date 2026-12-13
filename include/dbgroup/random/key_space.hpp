@@ -55,17 +55,21 @@ struct GaussianComponent {
  * @param seed A random seed.
  * @param min The minimum key.
  * @param max The maximum key.
+ * @param thread_num The number of threads (one by default).
  * @return Sorted unique keys.
- * @throw std::invalid_argument if `max` is less than `min` or [`min`, `max`]
- * has fewer than `key_num` integers.
+ * @throw std::invalid_argument if `max` is less than `min`, [`min`, `max`] has
+ * fewer than `key_num` integers, or `thread_num` is zero.
  * @note This function uses only integer arithmetic, so it generates the same
- * keys on any platform.
+ * keys on any platform and with any number of threads. If `key_num` is more
+ * than half the size of the range, this function selects keys by scanning the
+ * range in a single thread.
  */
 auto GenerateUniformKeys(  //
     size_t key_num,
     uint64_t seed,
     uint64_t min = 0,
-    uint64_t max = std::numeric_limits<uint64_t>::max())  //
+    uint64_t max = std::numeric_limits<uint64_t>::max(),
+    size_t thread_num = 1)  //
     -> std::vector<uint64_t>;
 
 /**
@@ -79,19 +83,23 @@ auto GenerateUniformKeys(  //
  * @param mu The mean of the logarithm of keys (before scaling).
  * @param sigma The standard deviation of the logarithm of keys (positive).
  * @param scale A multiplier of keys (positive).
+ * @param thread_num The number of threads (one by default).
  * @return Sorted unique keys.
- * @throw std::invalid_argument if any parameter is invalid.
+ * @throw std::invalid_argument if any parameter is invalid or `thread_num` is
+ * zero.
  * @throw std::runtime_error if the distribution cannot provide `key_num` unique
  * keys (e.g., too small `sigma` or `scale`).
- * @note Keys depend on math functions (e.g., `std::exp`), which may differ in
- * the last bits between platforms.
+ * @note Keys do not depend on the number of threads, but depend on math
+ * functions (e.g., `std::exp`), which may differ in the last bits between
+ * platforms.
  */
 auto GenerateLogNormalKeys(  //
     size_t key_num,
     uint64_t seed,
     double mu,
     double sigma,
-    double scale)  //
+    double scale,
+    size_t thread_num = 1)  //
     -> std::vector<uint64_t>;
 
 /**
@@ -104,18 +112,21 @@ auto GenerateLogNormalKeys(  //
  * @param key_num The number of keys.
  * @param seed A random seed.
  * @param components Normal distributions in the mixture.
+ * @param thread_num The number of threads (one by default).
  * @return Sorted unique keys.
- * @throw std::invalid_argument if `components` is empty or any parameter is
- * invalid.
+ * @throw std::invalid_argument if `components` is empty, any parameter is
+ * invalid, or `thread_num` is zero.
  * @throw std::runtime_error if the distribution cannot provide `key_num` unique
  * keys (e.g., too small standard deviations).
- * @note Keys depend on math functions (e.g., `std::log`), which may differ in
- * the last bits between platforms.
+ * @note Keys do not depend on the number of threads, but depend on math
+ * functions (e.g., `std::log`), which may differ in the last bits between
+ * platforms.
  */
 auto GenerateGaussianMixtureKeys(  //
     size_t key_num,
     uint64_t seed,
-    std::span<const GaussianComponent> components)  //
+    std::span<const GaussianComponent> components,
+    size_t thread_num = 1)  //
     -> std::vector<uint64_t>;
 
 }  // namespace dbgroup::random

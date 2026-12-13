@@ -46,6 +46,12 @@ constexpr size_t kKeyNum = 100'000;
 /// @brief The number of keys that narrow distributions cannot provide.
 constexpr size_t kSmallKeyNum = 1'000;
 
+/// @brief The number of keys for checking multiple threads.
+constexpr size_t kLargeKeyNum = 1'000'000;
+
+/// @brief The numbers of threads for checking keys independent of threads.
+constexpr size_t kThreadNums[] = {2, 3, 8, 16};
+
 /// @brief The maximum value of keys.
 constexpr uint64_t kMaxKey = std::numeric_limits<uint64_t>::max();
 
@@ -136,13 +142,22 @@ TEST(KeySpaceTest, UniformKeysDependOnlyOnSeeds)
             GenerateUniformKeys(kKeyNum, kRandomSeed + 1));
 
   // keys must not change between versions and platforms (the first three
-  // outputs of SplitMix64 with seed zero)
+  // outputs of SplitMix64 with the first output of SplitMix64 with seed zero)
   const std::vector<uint64_t> expected{
-      0x06c45d188009454fULL,
-      0x6e789e6aa1b965f4ULL,
-      0xe220a8397b1dcdafULL,
+      0x631a9154fbabf717ULL,
+      0xa706dd2f4d197e6fULL,
+      0xb382a305f4414f5eULL,
   };
   EXPECT_EQ(GenerateUniformKeys(expected.size(), 0), expected);
+}
+
+TEST(KeySpaceTest, UniformKeysDoNotDependOnThreads)
+{
+  const auto& expected = GenerateUniformKeys(kLargeKeyNum, kRandomSeed);
+  VerifySortedUniqueKeys(expected, kLargeKeyNum);
+  for (const auto thread_num : kThreadNums) {
+    EXPECT_EQ(GenerateUniformKeys(kLargeKeyNum, kRandomSeed, 0, kMaxKey, thread_num), expected);
+  }
 }
 
 TEST(KeySpaceTest, UniformKeysRejectInvalidRanges)
@@ -151,6 +166,7 @@ TEST(KeySpaceTest, UniformKeysRejectInvalidRanges)
   EXPECT_EQ(GenerateUniformKeys(1, kRandomSeed, 5, 5), std::vector<uint64_t>{5});
   EXPECT_THROW(GenerateUniformKeys(1, kRandomSeed, 6, 5), std::invalid_argument);
   EXPECT_THROW(GenerateUniformKeys(11, kRandomSeed, 0, 9), std::invalid_argument);
+  EXPECT_THROW(GenerateUniformKeys(1, kRandomSeed, 0, kMaxKey, 0), std::invalid_argument);
 }
 
 /*############################################################################*
@@ -183,6 +199,25 @@ TEST(KeySpaceTest, LogNormalKeysDependOnlyOnSeeds)
             GenerateLogNormalKeys(kKeyNum, kRandomSeed + 1, kMu, kSigma, kScale));
 }
 
+TEST(KeySpaceTest, LogNormalKeysDoNotDependOnThreads)
+{
+  const auto& expected = GenerateLogNormalKeys(kLargeKeyNum, kRandomSeed, kMu, kSigma, kScale);
+  VerifySortedUniqueKeys(expected, kLargeKeyNum);
+  for (const auto thread_num : kThreadNums) {
+    EXPECT_EQ(GenerateLogNormalKeys(kLargeKeyNum, kRandomSeed, kMu, kSigma, kScale, thread_num),
+              expected);
+  }
+
+  // many duplicates require multiple rounds of sampling
+  constexpr double kDenseScale = 1e6;
+  const auto& dense = GenerateLogNormalKeys(kLargeKeyNum, kRandomSeed, kMu, 1.0, kDenseScale);
+  VerifySortedUniqueKeys(dense, kLargeKeyNum);
+  for (const auto thread_num : kThreadNums) {
+    EXPECT_EQ(GenerateLogNormalKeys(kLargeKeyNum, kRandomSeed, kMu, 1.0, kDenseScale, thread_num),
+              dense);
+  }
+}
+
 TEST(KeySpaceTest, LogNormalKeysRejectInvalidParameters)
 {
   constexpr auto kInf = std::numeric_limits<double>::infinity();
@@ -190,6 +225,8 @@ TEST(KeySpaceTest, LogNormalKeysRejectInvalidParameters)
   EXPECT_THROW(GenerateLogNormalKeys(1, kRandomSeed, kInf, kSigma, kScale), std::invalid_argument);
   EXPECT_THROW(GenerateLogNormalKeys(1, kRandomSeed, kMu, 0.0, kScale), std::invalid_argument);
   EXPECT_THROW(GenerateLogNormalKeys(1, kRandomSeed, kMu, kSigma, -1.0), std::invalid_argument);
+  EXPECT_THROW(GenerateLogNormalKeys(1, kRandomSeed, kMu, kSigma, kScale, 0),
+               std::invalid_argument);
 
   // too narrow or out of the range of keys
   EXPECT_THROW(GenerateLogNormalKeys(kSmallKeyNum, kRandomSeed, kMu, 0.01, 1.0),
@@ -224,10 +261,21 @@ TEST(KeySpaceTest, GaussianMixtureKeysDependOnlyOnSeeds)
             GenerateGaussianMixtureKeys(kKeyNum, kRandomSeed + 1, kComponents));
 }
 
+TEST(KeySpaceTest, GaussianMixtureKeysDoNotDependOnThreads)
+{
+  const auto& expected = GenerateGaussianMixtureKeys(kLargeKeyNum, kRandomSeed, kComponents);
+  VerifySortedUniqueKeys(expected, kLargeKeyNum);
+  for (const auto thread_num : kThreadNums) {
+    EXPECT_EQ(GenerateGaussianMixtureKeys(kLargeKeyNum, kRandomSeed, kComponents, thread_num),
+              expected);
+  }
+}
+
 TEST(KeySpaceTest, GaussianMixtureKeysRejectInvalidParameters)
 {
   const std::vector<GaussianComponent> empty{};
   EXPECT_THROW(GenerateGaussianMixtureKeys(1, kRandomSeed, empty), std::invalid_argument);
+  EXPECT_THROW(GenerateGaussianMixtureKeys(1, kRandomSeed, kComponents, 0), std::invalid_argument);
 
   const std::vector<GaussianComponent> zero_stddev{{.mean = 1e9, .stddev = 0.0, .weight = 1.0}};
   EXPECT_THROW(GenerateGaussianMixtureKeys(1, kRandomSeed, zero_stddev), std::invalid_argument);
