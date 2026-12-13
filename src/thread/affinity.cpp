@@ -363,6 +363,18 @@ ToString(                         //
   }
 }
 
+auto
+ParseAffinityPolicy(              //
+    const std::string_view name)  //
+    -> std::optional<AffinityPolicy>
+{
+  for (const auto policy :
+       {AffinityPolicy::kNone, AffinityPolicy::kCompact, AffinityPolicy::kScatter}) {
+    if (ToString(policy) == name) return policy;
+  }
+  return std::nullopt;
+}
+
 void
 PinCurrentThread(  //
     [[maybe_unused]] const size_t cpu_id)

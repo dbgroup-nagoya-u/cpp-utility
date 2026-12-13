@@ -7,7 +7,7 @@ endif()
 
 # project information
 project(cpp_utility
-  VERSION "0.23.0"
+  VERSION "0.24.0"
   DESCRIPTION "An open-source C++ utility library for research use."
   LANGUAGES "CXX"
 )
@@ -116,12 +116,20 @@ if(NOT TARGET dbgroup::${PROJECT_NAME})
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/optiql.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/omcs_lock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/lock/component/queue_node_holder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/random/key_space.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/random/permutation.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/random/zipf.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/affinity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/id_manager.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/thread/epoch_manager.cpp"
   )
   add_library(dbgroup::${PROJECT_NAME} ALIAS ${PROJECT_NAME})
+
+  # keep key spaces identical regardless of FMA instructions in CPUs
+  set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/random/key_space.cpp"
+    PROPERTIES COMPILE_OPTIONS "-ffp-contract=off"
+  )
   target_compile_features(${PROJECT_NAME} PUBLIC
     "cxx_std_20"
   )
