@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 // local sources
 #include "dbgroup/random/splitmix64.hpp"
@@ -117,15 +118,38 @@ class Permutation
       const IntType val) const noexcept  //
       -> IntType
   {
-    auto x = static_cast<uint64_t>(static_cast<UInt>(val) - static_cast<UInt>(min_));
+    const auto x = static_cast<uint64_t>(static_cast<UInt>(val) - static_cast<UInt>(min_));
     assert(x <= range_);  // the value must be in [min, max]
 
-    // a permutation over [0, 2^k) eventually returns to [0, range_]
-    do {
-      x = Mix(x);
-    } while (x > range_);
-    return static_cast<IntType>(static_cast<UInt>(min_) + static_cast<UInt>(x));
+    return static_cast<IntType>(static_cast<UInt>(min_) + static_cast<UInt>(Permute(x)));
   }
+
+  /*##########################################################################*
+   * Public utilities
+   *##########################################################################*/
+
+  /**
+   * @brief Compute the permuted values of the first values in ascending order.
+   *
+   * This function returns the set {`p(min)`, `p(min + 1)`, ...,
+   * `p(min + count - 1)`} for this permutation `p` as a sorted sequence, which
+   * is useful for selecting `count` values from [`min`, `max`] randomly
+   * (e.g., the initial records of a benchmark). If the range is not much wider
+   * than `count`, this function marks permuted values in a bitmap and lists
+   * them without sorting.
+   *
+   * @param count The number of values from `min`.
+   * @param thread_num The number of threads (one by default).
+   * @return The permuted values in ascending order.
+   * @throw std::invalid_argument if `count` exceeds the size of the range or
+   * `thread_num` is zero.
+   * @note The result does not depend on the number of threads.
+   */
+  [[nodiscard]]
+  auto SortedImages(  //
+      size_t count,
+      size_t thread_num = 1) const  //
+      -> std::vector<IntType>;
 
  private:
   /*##########################################################################*
@@ -145,6 +169,23 @@ class Permutation
   /*##########################################################################*
    * Internal utilities
    *##########################################################################*/
+
+  /**
+   * @param x An offset from `min` in [0, `range_`].
+   * @return The permuted offset in [0, `range_`].
+   */
+  [[nodiscard]]
+  constexpr auto
+  Permute(                        //
+      uint64_t x) const noexcept  //
+      -> uint64_t
+  {
+    // a permutation over [0, 2^k) eventually returns to [0, range_]
+    do {
+      x = Mix(x);
+    } while (x > range_);
+    return x;
+  }
 
   /**
    * @param x A value in [0, 2^k).

@@ -48,6 +48,9 @@ constexpr uint64_t kValueNums[] = {1, 2, 3, 10, 1'000, 65'536, 65'537, 1'000'000
 /// @brief The number of values for checking large ranges.
 constexpr size_t kSampleNum = 100'000;
 
+/// @brief The numbers of threads for checking results independent of threads.
+constexpr size_t kThreadNums[] = {1, 3, 8, 16};
+
 /// @brief The number of buckets for chi-squared tests.
 constexpr size_t kBucketNum = 50;
 
@@ -258,6 +261,49 @@ class PermutationFixture : public ::testing::Test
     move = Permutation_t{perm};
     EXPECT_EQ(CountMismatches(perm, move, kLowest), 0);
   }
+
+  /**
+   * @brief Check sorted images are equal to sorted permuted values.
+   */
+  static void
+  VerifySortedImages()
+  {
+    constexpr uint64_t kRangeSize = 1'000'000;
+    const auto min = ToValue(5, kLowest);
+    const Permutation_t perm{min, ToValue(kRangeSize - 1, min), kRandomSeed};
+    const Permutation_t full{kLowest, kHighest, kRandomSeed};
+
+    // check marking in bitmaps, all the values, sorting, and empty outputs
+    const auto check = [](const Permutation_t& p, const IntType p_min, const size_t count) {
+      std::vector<IntType> expected{};
+      expected.reserve(count);
+      for (size_t i = 0; i < count; ++i) {
+        expected.emplace_back(p(ToValue(i, p_min)));
+      }
+      std::sort(expected.begin(), expected.end());
+      for (const auto thread_num : kThreadNums) {
+        EXPECT_EQ(p.SortedImages(count, thread_num), expected)
+            << "count=" << count << ", thread_num=" << thread_num;
+      }
+    };
+    check(perm, min, kRangeSize * 3 / 10);
+    check(perm, min, kRangeSize);
+    check(perm, min, kRangeSize / 100);
+    check(perm, min, 0);
+    check(full, kLowest, kSampleNum);
+  }
+
+  /**
+   * @brief Check sorted images reject invalid arguments.
+   */
+  static void
+  VerifyInvalidSortedImages()
+  {
+    const Permutation_t perm{0, 9};
+    EXPECT_EQ(perm.SortedImages(10).size(), 10);
+    EXPECT_THROW(static_cast<void>(perm.SortedImages(11)), std::invalid_argument);
+    EXPECT_THROW(static_cast<void>(perm.SortedImages(1, 0)), std::invalid_argument);
+  }
 };
 
 /*############################################################################*
@@ -296,6 +342,16 @@ TYPED_TEST(PermutationFixture, SeedsSelectDifferentPermutations) { TestFixture::
 TYPED_TEST(PermutationFixture, CopiedAndMovedInstancesReturnSameValues)
 {
   TestFixture::VerifyCopyAndMove();
+}
+
+TYPED_TEST(PermutationFixture, SortedImagesAreSortedPermutedValues)
+{
+  TestFixture::VerifySortedImages();
+}
+
+TYPED_TEST(PermutationFixture, SortedImagesRejectInvalidArguments)
+{
+  TestFixture::VerifyInvalidSortedImages();
 }
 
 }  // namespace dbgroup::random::test

@@ -22,7 +22,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -32,12 +31,20 @@
 #include <vector>
 
 // local sources
+#include "dbgroup/random/component/parallel.hpp"
 #include "dbgroup/random/splitmix64.hpp"
 
 namespace dbgroup::random
 {
 namespace
 {
+/*############################################################################*
+ * Local type aliases and functions
+ *############################################################################*/
+
+using component::GetPartNum;
+using component::RunInParallel;
+
 /*############################################################################*
  * Local constants
  *############################################################################*/
@@ -62,9 +69,6 @@ constexpr size_t kBlockSize = 1UL << 16UL;
 
 /// @brief The bit position of round numbers in the IDs of blocks.
 constexpr uint64_t kRoundShift = 40;
-
-/// @brief The minimum number of keys sorted by each thread.
-constexpr size_t kMinSortNum = 1UL << 16UL;
 
 /*############################################################################*
  * Local utilities
@@ -169,31 +173,6 @@ GenerateKeyFromReal(  //
 }
 
 /**
- * @brief Run a function with each ID in [0, `thread_num`) in parallel.
- *
- * @tparam Func A class of functions to receive an ID.
- * @param thread_num The number of threads.
- * @param func A function to receive an ID.
- * @note The current thread runs the function with ID zero.
- */
-template <class Func>
-void
-RunInParallel(  //
-    const size_t thread_num,
-    const Func& func)
-{
-  std::vector<std::future<void>> futures{};
-  futures.reserve(thread_num);
-  for (size_t i = 1; i < thread_num; ++i) {
-    futures.emplace_back(std::async(std::launch::async, func, i));
-  }
-  func(0);
-  for (auto& f : futures) {
-    f.get();  // rethrow exceptions in other threads
-  }
-}
-
-/**
  * @brief Merge adjacent sorted runs into one sorted sequence in place.
  *
  * @param data A sequence of sorted runs.
@@ -234,7 +213,7 @@ SortInParallel(  //
   constexpr size_t kSamplesPerPart = 64;
 
   const auto num = data.size();
-  const auto part_num = std::min(thread_num, std::max<size_t>(num / kMinSortNum, 1));
+  const auto part_num = GetPartNum(num, thread_num);
   if (part_num == 1) {
     std::sort(data.begin(), data.end());
     return;
@@ -358,7 +337,7 @@ MergeInParallel(  //
     const size_t thread_num)
 {
   const auto num = keys.size();
-  const auto part_num = std::min(thread_num, std::max<size_t>(num / kMinSortNum, 1));
+  const auto part_num = GetPartNum(num, thread_num);
   if (part_num == 1) {
     std::inplace_merge(keys.begin(), std::next(keys.begin(), static_cast<std::ptrdiff_t>(mid)),
                        keys.end());
@@ -457,7 +436,7 @@ FilterNewKeys(  //
     -> std::vector<uint64_t>
 {
   const auto num = samples.size();
-  const auto part_num = std::min(thread_num, std::max<size_t>(num / kMinSortNum, 1));
+  const auto part_num = GetPartNum(num, thread_num);
   std::vector<std::vector<uint64_t>> found(part_num);
   RunInParallel(part_num, [&](const size_t t) {
     const auto begin = num * t / part_num;
