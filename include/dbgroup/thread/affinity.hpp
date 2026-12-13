@@ -60,6 +60,16 @@ auto ToString(              //
     -> std::string_view;
 
 /**
+ * @param name The name of an affinity policy (i.e., `none`, `compact`, or
+ * `scatter`).
+ * @return The policy with the given name if it exists.
+ * @note This function is the inverse of `ToString` and is case-sensitive.
+ */
+auto ParseAffinityPolicy(   //
+    std::string_view name)  //
+    -> std::optional<AffinityPolicy>;
+
+/**
  * @brief The location of a logical CPU.
  */
 struct CPUInfo {

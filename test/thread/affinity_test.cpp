@@ -353,6 +353,18 @@ TEST(AffinityTest, PoliciesHaveNames)
   EXPECT_EQ(ToString(AffinityPolicy::kScatter), "scatter");
 }
 
+TEST(AffinityTest, PoliciesAreParsedFromTheirNames)
+{
+  for (const auto policy :
+       {AffinityPolicy::kNone, AffinityPolicy::kCompact, AffinityPolicy::kScatter}) {
+    EXPECT_EQ(ParseAffinityPolicy(ToString(policy)), policy);
+  }
+  EXPECT_FALSE(ParseAffinityPolicy(""));
+  EXPECT_FALSE(ParseAffinityPolicy("Compact"));
+  EXPECT_FALSE(ParseAffinityPolicy("kCompact"));
+  EXPECT_FALSE(ParseAffinityPolicy("compact "));
+}
+
 #ifdef __linux__
 TEST(AffinityTest, ThreadsArePinnedToAllowedCPUs)
 {
