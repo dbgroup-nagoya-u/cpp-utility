@@ -22,12 +22,12 @@ buildType:
         CPP_UTILITY_TEST_SANITIZER: address
     release:
       short: Release
-      long: Perform optimizations and omit debugging informatin
+      long: Perform optimizations and omit debugging information
       buildType: Release
       settings:
         CPP_UTILITY_TEST_SANITIZER: none
 
-defaltSettings:
+defaultSettings:
   default: default
   description: ""
   choices:
