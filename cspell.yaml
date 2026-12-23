@@ -34,6 +34,7 @@ words:
   - bulkloaded
   - bulkloading
   - cpusets
+  - Crummey
   - ctest
   - dbgroup
   - endfunction
@@ -46,6 +47,7 @@ words:
   - Kaufmann
   - llcs
   - Masson
+  - Mellor
   - NEDO
   - NUMA
   - numactl
@@ -58,6 +60,8 @@ words:
   - qnode
   - qnodes
   - setarch
+  - SNZI
+  - SPAA
   - SPLITMIX
   - STREQ
   - STREQUAL

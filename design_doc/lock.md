@@ -59,6 +59,12 @@ Each queue node has a lock state with the same layout except for the last bit. I
 | :-----------: | :-------------: | :-------------------: | :-----------------: |
 | an owner flag | an IX lock flag | a shared lock counter | a next node pointer |
 
+Extending the MCS lock to support shared locks is not new. The fair reader-writer lock by Mellor-Crummey and Scott [^2] enqueues a node for every thread and maintains the number of active readers in a counter separate from the tail pointer. The FOLL lock [^3] allows successive readers to share a single queue node. Our MCS lock also shares a queue node among successive shared lock requests but differs from the FOLL lock in the following points.
+
+- Our lock embeds the shared lock counter in the same 64-bit word as the tail node pointer, and a thread requesting an SIX or X lock moves the counter to its own queue node when it enqueues the node. The FOLL lock instead uses a scalable nonzero indicator (C-SNZI) for each reader node to reduce writes to shared data. Thus, our lock is more compact, but every shared lock request modifies the lock state.
+- Shared lock requests that follow an SIX or X lock do not enqueue a new node; they take over the node of the preceding lock owner. The FOLL lock enqueues a reader node after a writer node.
+- Our lock supports SIX locks in addition to S and X locks.
+
 Our MCS lock allows shared and shared-with-intent-exclusive locks, but note that *a queue orders their lock acquisitions*. For example, assume that five threads request locks to our MCS lock in the following order.
 
 1. Thread 1: An exclusive lock.
@@ -161,7 +167,7 @@ This lock uses *back-off* to schedule threads requesting lock acquisition, so ge
 
 ### class OMCSLock
 
-We have also implemented an optimistic MCS (OMCS) lock, which extends OptiQL [^2] to support shared and shared-with-intent-exclusive locks. Like `MCSLock`, this lock orders lock acquisitions with a queue. As in `OptimisticLock`, optimistic readers wait only while a thread holds an X lock, that is, after `UpgradeToX` has waited for the preceding shared lock holders; SIX locks do not block optimistic reads.
+We have also implemented an optimistic MCS (OMCS) lock, which extends OptiQL [^4] to support shared and shared-with-intent-exclusive locks. Like `MCSLock`, this lock orders lock acquisitions with a queue. As in `OptimisticLock`, optimistic readers wait only while a thread holds an X lock, that is, after `UpgradeToX` has waited for the preceding shared lock holders; SIX locks do not block optimistic reads.
 
 We maintain the internal lock state according to the following table. The last bit represents an X lock, and the second-to-last bit is an IX lock flag, which represents that the owner of the tail queue node holds (or waits for) an SIX or X lock as in `MCSLock`. The following 14 bits preserve the number of threads that hold (or wait for) shared locks after the tail queue node, and the next 16 bits contain the ID of the tail queue node. The remaining bits contain the current version value.
 
@@ -217,4 +223,6 @@ for (auto &&opt_guard = opt_lock.GetVersion();;) {  // keep a version-based guar
 ```
 
 [^1]: M. Herlihy et al., “The art of multiprocessor programming,” chapter 7, Morgan Kaufmann, 2nd edition, 2021.
-[^2]: G. Shi et al., "OptiQL: Robust Optimistic Locking for Memory-Optimized Indexes," PACMMOD, vol. 1, no. 3, article 216, 2023.
+[^2]: J. M. Mellor-Crummey and M. L. Scott, "Scalable Reader-Writer Synchronization for Shared-Memory Multiprocessors," Proc. PPoPP, pp. 106-113, 1991.
+[^3]: Y. Lev et al., "Scalable Reader-Writer Locks," Proc. SPAA, pp. 101-110, 2009.
+[^4]: G. Shi et al., "OptiQL: Robust Optimistic Locking for Memory-Optimized Indexes," PACMMOD, vol. 1, no. 3, article 216, 2023.
