@@ -37,6 +37,9 @@ namespace dbgroup::lock
 /**
  * @brief An optimistic MCS queue lock.
  *
+ * Only SIX/X locks are ordered by a queue. Shared locks are managed solely with
+ * the counter in the lock word, so they do not require queue nodes.
+ *
  * The 64-bit lock word consists of the following fields:
  *
  * | Bits   | Field   | Description                                    |
@@ -56,7 +59,7 @@ class OMCSLock
   using SMode = component::SMode;
   using SIXMode = component::SIXMode;
   using XMode = component::XMode;
-  using SGuardBase = component::UniqueGuard<OMCSLock, SMode, component::QIDVersion>;
+  using SGuardBase = component::UniqueGuard<OMCSLock, SMode, component::Version>;
   using SIXGuardBase = component::UniqueGuard<OMCSLock, SIXMode, component::QIDVersion>;
   using XGuardBase = component::UniqueGuard<OMCSLock, XMode, component::QIDXVersions>;
 
@@ -206,14 +209,12 @@ class OMCSLock
 
     /**
      * @param dest The address of a target lock.
-     * @param qid A queue node ID to be held.
      * @param ver The current version.
      */
     constexpr explicit SGuard(  //
         OMCSLock* const dest,
-        const uint64_t qid,
         const uint32_t ver) noexcept
-        : SGuardBase{dest, qid, ver}
+        : SGuardBase{dest, ver}
     {
     }
 
@@ -286,12 +287,13 @@ class OMCSLock
         return XGuard{};
       }
 
-      auto* const qnode = QNodeHolder::GetQNode(ctx_.qid);
-      while (qnode->lock_state.load(kAcquire) & kSMask) {
-        // wait for shared lock holders to release their locks
+      // block new shared locks, and then wait for the existing ones to be released
+      auto cur = dest_->LockWord().fetch_xor(kXLock, kAcquire);
+      assert((cur & (kXLock | kIXLock)) == kIXLock);
+      while (cur & kSMask) {
         CPP_UTILITY_SPINLOCK_HINT
+        cur = dest_->LockWord().load(kAcquire);
       }
-      dest_->LockWord().fetch_xor(kXLock, kAcquire);
       std::atomic_thread_fence(kRelease);  // make the X bit visible before writes
 
       return XGuard{std::exchange(dest_, nullptr), ctx_.qid, ctx_.ver};
@@ -305,8 +307,20 @@ class OMCSLock
      * ownership.
      */
     [[nodiscard]]
-    auto DowngradeToS() noexcept  //
-        -> SGuard;
+    auto
+    DowngradeToS() noexcept  //
+        -> SGuard
+    {
+      if (!dest_) [[unlikely]] {
+        return SGuard{};
+      }
+
+      // get an S lock before the successor can acquire an X lock
+      auto* const lock = std::exchange(dest_, nullptr);
+      lock->LockWord().fetch_add(kSLock, kRelaxed);
+      lock->UnlockSIX(ctx_.qid);
+      return SGuard{lock, ctx_.ver};
+    }
   };
 
   class XGuard : public XGuardBase
@@ -438,7 +452,6 @@ class OMCSLock
     constexpr OptGuard(  //
         OptGuard&& obj) noexcept
         : dest_{std::exchange(obj.dest_, nullptr)}
-        , qid_{obj.qid_}
         , retry_num_{obj.retry_num_}
         , ver_{obj.ver_}
         , has_lock_{std::exchange(obj.has_lock_, false)}
@@ -454,10 +467,9 @@ class OMCSLock
       auto* const dest = std::exchange(rhs.dest_, nullptr);
       const auto has_lock = std::exchange(rhs.has_lock_, false);
       if (dest_ && has_lock_) [[unlikely]] {
-        dest_->UnlockS(qid_);
+        dest_->UnlockS();
       }
       dest_ = dest;
-      qid_ = rhs.qid_;
       ver_ = rhs.ver_;
       retry_num_ = rhs.retry_num_;
       has_lock_ = has_lock;
@@ -475,7 +487,7 @@ class OMCSLock
     ~OptGuard()
     {
       if (dest_ && has_lock_) [[unlikely]] {
-        dest_->UnlockS(qid_);
+        dest_->UnlockS();
       }
     }
 
@@ -522,7 +534,7 @@ class OMCSLock
         -> bool
     {
       if (has_lock_) [[unlikely]] {
-        dest_->UnlockS(qid_);
+        dest_->UnlockS();
         has_lock_ = false;
         return true;
       }
@@ -545,7 +557,7 @@ class OMCSLock
       }
       if (retry_num_++ < max_retry) return false;  // continue with OCC
 
-      FallBackToSLock(cur);
+      FallBackToSLock();
       return false;
     }
 
@@ -561,7 +573,7 @@ class OMCSLock
         -> bool
     {
       if (has_lock_) [[unlikely]] {
-        dest_->UnlockS(qid_);
+        dest_->UnlockS();
         has_lock_ = false;
         return true;
       }
@@ -591,7 +603,7 @@ class OMCSLock
     {
       if (has_lock_) [[unlikely]] {  // reuse the S lock acquired by falling back
         has_lock_ = false;
-        return SGuard{std::exchange(dest_, nullptr), qid_, ver_};
+        return SGuard{std::exchange(dest_, nullptr), ver_};
       }
 
       std::atomic_thread_fence(kAcquire);
@@ -616,7 +628,7 @@ class OMCSLock
         -> SIXGuard
     {
       if (has_lock_) [[unlikely]] {  // release the S lock acquired by falling back
-        dest_->UnlockS(qid_);
+        dest_->UnlockS();
         has_lock_ = false;
       }
 
@@ -650,12 +662,12 @@ class OMCSLock
      *########################################################################*/
 
     /**
-     * @brief Try to acquire a shared lock if the lock is held without readers.
+     * @brief Acquire a shared lock unless other threads hold shared locks.
      *
-     * @param cur The lock state observed in the last verification.
+     * If other threads hold shared locks, they keep the version, so this guard
+     * continues with optimistic reads.
      */
-    void FallBackToSLock(  //
-        uint64_t cur) noexcept;
+    void FallBackToSLock() noexcept;
 
     /*########################################################################*
      * Internal member variables
@@ -663,9 +675,6 @@ class OMCSLock
 
     /// @brief The address of a target lock.
     OMCSLock* dest_{};
-
-    /// @brief The corresponding queue node for unlocking.
-    uint64_t qid_{};
 
     /// @brief The number of retries for version verification.
     size_t retry_num_{};
@@ -697,8 +706,8 @@ class OMCSLock
     /// @brief The next queue node if exist.
     std::atomic<QNode*> next;
 
-    /// @brief The state of this node (an owner flag, lock states, and this node's ID).
-    std::atomic<uint64_t> lock_state;
+    /// @brief A flag for indicating this node's owner holds a lock.
+    std::atomic_bool hold_lock;
   };
 
   /// @brief A class for managing thread local queue nodes.
@@ -733,7 +742,7 @@ class OMCSLock
       [[maybe_unused]] const Context& ctx) noexcept
   {
     if constexpr (std::is_same_v<Mode, SMode>) {
-      UnlockS(ctx.qid);
+      UnlockS();
     } else if constexpr (std::is_same_v<Mode, SIXMode>) {
       UnlockSIX(ctx.qid);
     } else {
@@ -777,40 +786,27 @@ class OMCSLock
   /**
    * @brief Release a shared lock.
    *
-   * @param qid A queue node ID that holds the lock.
    * @note If a thread calls this function without acquiring an S lock, it will
    * corrupt an internal lock state.
    */
-  void UnlockS(  //
-      uint64_t qid) noexcept;
+  void
+  UnlockS() noexcept
+  {
+    [[maybe_unused]] const auto old = LockWord().fetch_sub(kSLock, kRelease);
+    assert(old & kSMask);
+  }
 
   /**
    * @brief Release a shared-with-intent-exclusive lock.
+   *
+   * This function passes the lock to the successor if exists and then releases
+   * the given queue node.
    *
    * @param qid A queue node ID that holds the lock.
    * @note If a thread calls this function without acquiring an SIX lock, it
    * will corrupt an internal lock state.
    */
-  void
-  UnlockSIX(  //
-      const uint64_t qid) noexcept
-  {
-    auto* const qnode = QNodeHolder::GetQNode(qid);
-    if (qnode->lock_state.fetch_xor(kOwned, kAcqRel) & kSMask) {
-      return;  // the predecessor's last shared lock holder will pass the lock
-    }
-    PassLock(qid);
-  }
-
-  /**
-   * @brief Pass a lock to the successor and release a given queue node.
-   *
-   * @param qid A queue node ID that holds the lock.
-   * @note This function must be called by the last thread that releases the
-   * lock, i.e., after both the owner of the queue node and the predecessor's
-   * shared lock holders have released the lock.
-   */
-  void PassLock(  //
+  void UnlockSIX(  //
       uint64_t qid) noexcept;
 
   /**
@@ -828,22 +824,10 @@ class OMCSLock
       uint64_t old_ver,
       uint64_t new_ver) noexcept
   {
-    // X locks have waited for the predecessor's shared lock holders, so no one
-    // refers to the owner flag of this node
-    assert((QNodeHolder::GetQNode(qid)->lock_state.load(kRelaxed) & kSMask) == 0);
-    LockWord().fetch_xor(kXLock | (old_ver ^ new_ver), kRelease);
-    PassLock(qid);
+    [[maybe_unused]] const auto old = LockWord().fetch_xor(kXLock | (old_ver ^ new_ver), kRelease);
+    assert((old & (kXLock | kSMask)) == kXLock);
+    UnlockSIX(qid);
   }
-
-  /**
-   * @brief Wait for shared lock acquisition.
-   *
-   * @param[in,out] cur The current lock state.
-   * @return The queue node ID associated with the acquired lock.
-   */
-  auto WaitSLock(              //
-      uint64_t& cur) noexcept  //
-      -> uint64_t;
 
   /*##########################################################################*
    * Internal constants
@@ -861,20 +845,11 @@ class OMCSLock
   /// @brief A bit mask for extracting a version value.
   static constexpr uint64_t kVersionMask = ~(~0UL << kQIDShift);
 
-  /// @brief A bit mask for extracting a node pointer.
+  /// @brief A bit mask for extracting a queue node ID.
   static constexpr uint64_t kQIDMask = (kSLock - 1UL) ^ kVersionMask;
 
-  /// @brief A bit mask for extracting a lock state.
-  static constexpr uint64_t kLockMask = ~(kVersionMask | kQIDMask | kXLock);
-
-  /// @brief A bit mask for extracting a sharedlock state.
-  static constexpr uint64_t kSMask = kLockMask ^ kIXLock;
-
-  /// @brief A bit mask for extracting an X-lock state and a version value.
-  static constexpr uint64_t kXAndVersionMask = kXLock | kVersionMask;
-
-  /// @brief A flag in queue nodes for indicating that their owners hold locks.
-  static constexpr uint64_t kOwned = 1UL << 63UL;
+  /// @brief A bit mask for extracting the shared lock counter.
+  static constexpr uint64_t kSMask = kIXLock - kSLock;
 
   /// @brief A bitmask for skipping version verification.
   static constexpr uint32_t kSkipVerify = 0U;
