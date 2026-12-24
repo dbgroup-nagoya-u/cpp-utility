@@ -20,7 +20,6 @@
 // C++ standard libraries
 #include <atomic>
 #include <cstdint>
-#include <utility>
 
 // local sources
 #include "dbgroup/constants.hpp"
@@ -45,39 +44,24 @@ OMCSLock::AcquireS(  //
     const uint32_t mask) noexcept  //
     -> SGuard
 {
-  auto qid = tls_holder_.GetQID();
-  const auto qid_bits = static_cast<uint64_t>(qid) << kQIDShift;
-  new (QNodeHolder::GetQNode(qid)) QNode{nullptr, qid_bits};
-  const auto ebd_id = qid_bits | kSLock;
-
-  auto cur = LockWord().load(kRelaxed);
-  while (true) {
-    const auto cur_ver = static_cast<uint32_t>(cur);
-    if ((ver ^ cur_ver) & mask) {
-      ver = cur_ver;
-      tls_holder_.ReleaseQID(qid);
-      return SGuard{};
-    }
-    if (cur & kLockMask) {  // there is the predecessor
-      if (LockWord().compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed)) {
-        tls_holder_.ReleaseQID(qid);
-        qid = WaitSLock(cur);
-        break;
-      }
-    } else {  // the initial shared lock
-      const auto new_tail = ebd_id | (cur & kVersionMask);
-      if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kRelaxed)) break;
-    }
-    CPP_UTILITY_SPINLOCK_HINT
-  }
+  uint64_t cur{};
+  const auto lock = LockWord();
+  const auto expected = ver;
+  SpinWithYield([&]() noexcept -> bool {
+    // the acquire load is required because the caller continues optimistic reads
+    // with the loaded version if the verification fails
+    cur = lock.load(kAcquire);
+    return ((static_cast<uint32_t>(cur) ^ expected) & mask)
+           || ((cur & kXLock) == 0
+               && lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed));
+  });
 
   const auto cur_ver = static_cast<uint32_t>(cur);
-  if ((ver ^ cur_ver) & mask) {
+  if ((expected ^ cur_ver) & mask) {
     ver = cur_ver;
-    UnlockS(qid);
     return SGuard{};
   }
-  return SGuard{this, qid, cur_ver};
+  return SGuard{this, cur_ver};
 }
 
 auto
@@ -89,9 +73,10 @@ OMCSLock::AcquireSIX(  //
   const auto qid = tls_holder_.GetQID();
   const auto qid_bits = static_cast<uint64_t>(qid) << kQIDShift;
   auto* const qnode = new (QNodeHolder::GetQNode(qid)) QNode{};
-  const auto ebd_id = qid_bits | kIXLock;
 
-  auto cur = LockWord().load(kRelaxed);
+  // use acquire loads because the caller continues optimistic reads with the
+  // loaded version if the verification fails
+  auto cur = LockWord().load(kAcquire);
   while (true) {
     const auto cur_ver = static_cast<uint32_t>(cur);
     if ((ver ^ cur_ver) & mask) {
@@ -99,19 +84,19 @@ OMCSLock::AcquireSIX(  //
       tls_holder_.ReleaseQID(qid);
       return SIXGuard{};
     }
-    qnode->lock_state.store((cur & kLockMask) | kOwned | qid_bits, kRelaxed);
-    const auto new_tail = ebd_id | (cur & kXAndVersionMask);
-    if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kRelaxed)) break;
+    // replace the tail, keeping the X flag, the shared lock counter, and the version
+    const auto new_tail = (cur & ~kQIDMask) | qid_bits | kIXLock;
+    if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kAcquire)) break;
     CPP_UTILITY_SPINLOCK_HINT
   }
 
-  if (cur & kLockMask) {
+  if (cur & kIXLock) {
     // wait until predecessor gives up the lock
     auto* const pred_qnode = QNodeHolder::GetQNode((cur & kQIDMask) >> kQIDShift);
     pred_qnode->next.store(qnode, kRelease);
     // the acquire load also makes the following load read the latest version
-    const auto* const state = &(qnode->lock_state);
-    SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
+    const auto* const hold_lock = &(qnode->hold_lock);
+    SpinWithYield([&]() noexcept -> bool { return hold_lock->load(kAcquire); });
     cur = LockWord().load(kAcquire);
   }
 
@@ -125,38 +110,7 @@ OMCSLock::AcquireSIX(  //
 }
 
 void
-OMCSLock::UnlockS(  //
-    const uint64_t qid) noexcept
-{
-  auto* const qnode = QNodeHolder::GetQNode(qid);
-
-  auto* next_node = qnode->next.load(kAcquire);
-  if (!next_node) {  // this is the tail node
-    auto cur = LockWord().load(kRelaxed);
-    while (((cur & kQIDMask) >> kQIDShift) == qid) {
-      const auto unlock = cur - kSLock;
-      if (unlock & kLockMask) {
-        if (LockWord().compare_exchange_weak(cur, unlock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, cur & kVersionMask, kAcqRel, kRelaxed)) {
-        tls_holder_.ReleaseQID(qid);
-        return;
-      }
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-    next_node = component::WaitForSuccessor(qnode);
-  }
-
-  const auto old = next_node->lock_state.fetch_sub(kSLock, kAcqRel);
-  if ((old & kLockMask) == kSLock) {
-    tls_holder_.ReleaseQID(qid);
-  }
-  if ((old & (kOwned | kLockMask)) == kSLock) {  // the successor's owner has released the lock
-    PassLock((old & kQIDMask) >> kQIDShift);
-  }
-}
-
-void
-OMCSLock::PassLock(  //
+OMCSLock::UnlockSIX(  //
     const uint64_t qid) noexcept
 {
   auto* const qnode = QNodeHolder::GetQNode(qid);
@@ -165,9 +119,9 @@ OMCSLock::PassLock(  //
   if (!next_ptr) {  // this is the tail node
     auto cur = LockWord().load(kRelaxed);
     while (((cur & kQIDMask) >> kQIDShift) == qid) {
-      if (cur & kSMask) {  // the shared lock holders take over this node
-        if (LockWord().compare_exchange_weak(cur, cur ^ kIXLock, kRelease, kRelaxed)) return;
-      } else if (LockWord().compare_exchange_weak(cur, cur & kXAndVersionMask, kAcqRel, kRelaxed)) {
+      // clear the queue, keeping the shared lock counter and the version
+      const auto unlock = cur & ~(kIXLock | kQIDMask);
+      if (LockWord().compare_exchange_weak(cur, unlock, kRelease, kRelaxed)) {
         tls_holder_.ReleaseQID(qid);
         return;
       }
@@ -176,68 +130,8 @@ OMCSLock::PassLock(  //
     next_ptr = component::WaitForSuccessor(qnode);
   }
 
-  if ((next_ptr->lock_state.fetch_xor(kIXLock, kAcqRel) & kLockMask) == kIXLock) {
-    tls_holder_.ReleaseQID(qid);
-  }
-}
-
-auto
-OMCSLock::WaitSLock(         //
-    uint64_t& cur) noexcept  //
-    -> uint64_t
-{
-  auto qid = (cur & kQIDMask) >> kQIDShift;
-  auto* const qnode = QNodeHolder::GetQNode(qid);
-  if (cur & kIXLock) {  // wait for the predecessor to release the lock
-    const auto lock = LockWord();
-    SpinWithYield([&]() noexcept -> bool {
-      if (((cur & kQIDMask) >> kQIDShift) != qid || (cur & kIXLock) == 0) return true;
-      cur = lock.load(kAcquire);
-      return false;
-    });
-    if (((cur & kQIDMask) >> kQIDShift) != qid) {
-      const auto* const next_ptr = component::WaitForSuccessor(qnode);
-      const auto* const state = &(next_ptr->lock_state);
-      SpinWithYield([&]() noexcept -> bool { return (state->load(kAcquire) & kIXLock) == 0; });
-      cur = LockWord().load(kAcquire);
-    }
-  }
-  return qid;
-}
-
-/*############################################################################*
- * Shared-with-intent-exclusive lock guards
- *############################################################################*/
-
-auto
-OMCSLock::SIXGuard::DowngradeToS() noexcept  //
-    -> SGuard
-{
-  if (!dest_) [[unlikely]] {
-    return SGuard{};
-  }
-
-  // join the shared lock holders that take over this node, and then release
-  // the SIX lock as usual (i.e., the predecessor's last shared lock holder
-  // may pass this node instead of this thread)
-  auto* const lock = std::exchange(dest_, nullptr);
-  auto* const qnode = QNodeHolder::GetQNode(ctx_.qid);
-  auto* next_node = qnode->next.load(kAcquire);
-  if (!next_node) {  // this is the tail node
-    auto cur = lock->LockWord().load(kRelaxed);
-    while (((cur & kQIDMask) >> kQIDShift) == ctx_.qid) {
-      if (lock->LockWord().compare_exchange_weak(cur, cur + kSLock, kRelaxed, kRelaxed)) {
-        lock->UnlockSIX(ctx_.qid);
-        return SGuard{lock, ctx_.qid, ctx_.ver};
-      }
-      CPP_UTILITY_SPINLOCK_HINT
-    }
-    next_node = component::WaitForSuccessor(qnode);
-  }
-
-  next_node->lock_state.fetch_add(kSLock, kRelaxed);
-  lock->UnlockSIX(ctx_.qid);
-  return SGuard{lock, ctx_.qid, ctx_.ver};
+  next_ptr->hold_lock.store(true, kRelease);
+  tls_holder_.ReleaseQID(qid);
 }
 
 /*############################################################################*
@@ -245,19 +139,22 @@ OMCSLock::SIXGuard::DowngradeToS() noexcept  //
  *############################################################################*/
 
 void
-OMCSLock::OptGuard::FallBackToSLock(  //
-    uint64_t cur) noexcept
+OMCSLock::OptGuard::FallBackToSLock() noexcept
 {
-  retry_num_ = 0;
-  while ((cur & kLockMask) == kIXLock) {  // an SIX/X lock without shared lock holders
-    has_lock_ = dest_->LockWord().compare_exchange_weak(cur, cur + kSLock, kAcquire, kRelaxed);
-    if (has_lock_) {
-      qid_ = dest_->WaitSLock(cur);
-      break;
+  uint64_t cur{};
+  const auto lock = dest_->LockWord();
+  auto& has_lock = has_lock_;
+  SpinWithYield([&]() noexcept -> bool {
+    cur = lock.load(kAcquire);
+    while ((cur & kXLock) == 0) {
+      if (cur & kSMask) return true;  // the S lock holders keep the version
+      has_lock = lock.compare_exchange_weak(cur, cur + kSLock, kAcquire, kAcquire);
+      if (has_lock) return true;
     }
-    CPP_UTILITY_SPINLOCK_HINT
-  }
+    return false;  // wait for the X lock to be released
+  });
   ver_ = static_cast<uint32_t>(cur);
+  retry_num_ = 0;
 }
 
 }  // namespace dbgroup::lock

@@ -21,6 +21,7 @@
 #include <atomic>
 #include <bit>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -244,7 +245,7 @@ class QueueNodeHolder
    *
    * When this holder caches a QID for the first time, this function registers
    * a releaser of this thread. Note that a thread may cache QIDs allocated by
-   * other threads (e.g., when shared lock holders take over a queue node).
+   * other threads (e.g., when a lock guard is moved to another thread).
    *
    * @param qid A QID to be cached or freed.
    */
