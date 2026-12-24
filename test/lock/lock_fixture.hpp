@@ -829,6 +829,43 @@ class LockFixture : public ::testing::Test
    *##########################################################################*/
 
   /**
+   * @brief Verify that optimistic reads succeed without waiting while an X lock
+   * request waits for an S lock to be released.
+   *
+   */
+  void
+  VerifyOptimisticReadsWithWaitingXLock()
+    requires HybridLockable<Lock>
+  {
+    auto old_guard = lock_.GetVersion();
+    auto immediate_guard = lock_.GetVersion();
+    typename Lock::OptGuard new_guard{};
+    bool verified{};
+    std::thread reader{};
+    {
+      [[maybe_unused]] const auto s_guard = lock_.LockS();
+      RunInAnotherThread([this] { return lock_.LockX(); }, kExpectFail);
+
+      std::promise<void> p{};
+      const auto f = p.get_future();
+      reader = std::thread{[&, p = std::move(p)]() mutable {
+        verified = old_guard.VerifyVersion();
+        if constexpr (ImmediatelyVerifiable<Lock>) {
+          verified = immediate_guard.ImmediateVerify() && verified;
+        }
+        new_guard = lock_.GetVersion();
+        verified = new_guard.VerifyVersion() && verified;
+        p.set_value();
+      }};
+      EXPECT_EQ(f.wait_for(kTimeLimitForSuccess), std::future_status::ready);
+    }
+    reader.join();
+    t_.join();
+    EXPECT_TRUE(verified);
+    EXPECT_FALSE(new_guard.VerifyVersion());  // the X lock has changed the version
+  }
+
+  /**
    * @brief Run a given procedure while another thread holds a lock.
    *
    * @param lock A target lock.

@@ -137,6 +137,14 @@ TYPED_TEST(  //
   this->VerifyVersionWith(kSIXLock, kExpectSucceed, true);
 }
 
+// an X lock request does not modify data until S locks are released
+TYPED_TEST(  //
+    HybridLockFixture,
+    VerifyVersionWithXLockWaitingForSLockSucceed)
+{
+  this->VerifyOptimisticReadsWithWaitingXLock();
+}
+
 // the optimistic guard falls back to an S lock, and the next verification must
 // release it
 TYPED_TEST(  //

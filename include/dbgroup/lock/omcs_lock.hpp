@@ -138,7 +138,7 @@ class OMCSLock
     uint64_t cur{};
     while (true) {
       cur = LockWord().load(kAcquire);
-      if ((cur & kXLock) == 0) [[likely]] {
+      if (!IsModifiable(cur)) [[likely]] {
         break;
       }
       CPP_UTILITY_SPINLOCK_HINT
@@ -544,7 +544,7 @@ class OMCSLock
       uint64_t cur;
       while (true) {
         cur = dest_->LockWord().load(kAcquire);
-        if ((cur & kXLock) == 0) [[likely]] {
+        if (!IsModifiable(cur)) [[likely]] {
           break;
         }
         CPP_UTILITY_SPINLOCK_HINT
@@ -583,7 +583,7 @@ class OMCSLock
       std::atomic_thread_fence(kAcquire);
       const auto cur = dest_->LockWord().load(kAcquire);
       ver_ = static_cast<uint32_t>(cur);
-      return ((ver_ ^ expected) & mask) == 0 && (cur & kXLock) == 0;
+      return ((ver_ ^ expected) & mask) == 0 && !IsModifiable(cur);
     }
 
     /**
@@ -727,6 +727,22 @@ class OMCSLock
       -> std::atomic_ref<uint64_t>
   {
     return std::atomic_ref{lock_};
+  }
+
+  /**
+   * @param cur A lock state.
+   * @retval true if the X lock's owner may be modifying the protected data.
+   * @retval false otherwise.
+   * @note A thread requesting an X lock sets the X flag first and modifies data
+   * only after all the shared locks are released. Since the X flag blocks new
+   * shared locks, optimistic reads are valid while the counter is not zero.
+   */
+  static constexpr auto
+  IsModifiable(                     //
+      const uint64_t cur) noexcept  //
+      -> bool
+  {
+    return (cur & (kXLock | kSMask)) == kXLock;
   }
 
   /**
