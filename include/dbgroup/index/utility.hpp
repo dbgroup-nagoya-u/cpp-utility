@@ -18,6 +18,7 @@
 #define CPP_UTILITY_DBGROUP_INDEX_UTILITY_HPP_
 
 // C++ standard libraries
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -62,6 +63,30 @@ struct CompareAsCString {
     if (!lhs) return true;
     return std::strcmp(static_cast<const char*>(lhs), static_cast<const char*>(rhs)) < 0;
   }
+
+  /**
+   * @param lhs A left-hand side key.
+   * @param lhs_len The length of the left-hand side key (including a null character).
+   * @param rhs A right-hand side key (serialized in an index).
+   * @param rhs_len The length of the right-hand side key (including a null character).
+   * @retval A negative value if `lhs < rhs`.
+   * @retval Zero if `lhs == rhs`.
+   * @retval A positive value if `lhs > rhs`.
+   * @see InPlaceComparable
+   */
+  [[nodiscard]]
+  static auto
+  CompareInPlace(  //
+      const void* const lhs,
+      const size_t lhs_len,
+      const void* const rhs,
+      const size_t rhs_len) noexcept  //
+      -> int
+  {
+    if (!lhs) return -1;
+    return std::strncmp(static_cast<const char*>(lhs), static_cast<const char*>(rhs),
+                        std::min(lhs_len, rhs_len));
+  }
 };
 
 /*############################################################################*
@@ -99,6 +124,62 @@ IsVarLenData() noexcept  //
 {
   return std::is_same_v<T, std::byte*>;
 }
+
+/**
+ * @tparam Key A key class.
+ * @retval true always.
+ * @note This function causes a compile error if keys require alignment because
+ * serialized keys may be unaligned.
+ */
+template <class Key>
+constexpr auto
+AssertNoAlignmentRequired() noexcept  //
+    -> bool
+{
+  static_assert(  //
+      alignof(std::remove_pointer_t<Key>) == 1,
+      "Keys compared in place must not require alignment (i.e., alignof must be one).");
+  return true;
+}
+
+/*############################################################################*
+ * Global concepts
+ *############################################################################*/
+
+/**
+ * @brief A comparator that can compare a key with one serialized in an index
+ * without copying the latter.
+ *
+ * Indexes copy serialized keys into aligned buffers and then use `operator()`
+ * by default. If a comparator has the following function, indexes can call it
+ * with the address of a serialized key (`index_key`) instead:
+ *
+ * `CompareInPlace(key, key_len, index_key, index_key_len)`
+ *
+ * This function returns a negative value, zero, or a positive value if `key` is
+ * less than, equal to, or greater than the serialized key, respectively.
+ *
+ * `CompareInPlace` must satisfy the following requirements, which compilers
+ * cannot check:
+ *
+ * - The order of keys is the same as that of `operator()`.
+ * - `index_key` may be corrupted by concurrent writes, so only the first
+ *   `index_key_len` bytes can be read regardless of their contents. Indexes
+ *   discard the results of comparing corrupted keys.
+ *
+ * @tparam Comp A comparator class.
+ * @tparam Key A key class.
+ */
+template <class Comp, class Key>
+concept InPlaceComparable =
+    (IsVarLenData<Key>() || !std::is_pointer_v<Key>)
+    && requires(const Comp& comp, const Key& key, const void* index_key, size_t len) {
+         { comp.CompareInPlace(key, len, index_key, len) } noexcept -> std::same_as<int>;
+       } && AssertNoAlignmentRequired<Key>();
+
+/*############################################################################*
+ * Global utilities
+ *############################################################################*/
 
 /**
  * @tparam T A target class.

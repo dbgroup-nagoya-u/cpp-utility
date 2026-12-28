@@ -19,10 +19,12 @@
 
 // C++ standard libraries
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -375,6 +377,62 @@ TEST(  //
   EXPECT_FALSE(kComp("abc", nullptr));
   EXPECT_FALSE(kComp("", nullptr));
   EXPECT_FALSE(kComp(nullptr, nullptr));
+}
+
+TEST(  //
+    CompareAsCStringTest,
+    InPlaceComparisonHasTheSameOrderAsOperator)
+{
+  constexpr CompareAsCString kComp{};
+  const std::vector<std::string> keys{"", "a", "ab", "abc", "abd", "b", "\x7f", "\x80", "\xff"};
+  for (const auto& lhs : keys) {
+    for (const auto& rhs : keys) {
+      const auto cmp = CompareAsCString::CompareInPlace(lhs.c_str(), lhs.size() + 1, rhs.c_str(),
+                                                        rhs.size() + 1);
+      EXPECT_EQ(cmp < 0, kComp(lhs.c_str(), rhs.c_str()));
+      EXPECT_EQ(cmp > 0, kComp(rhs.c_str(), lhs.c_str()));
+    }
+  }
+  EXPECT_LT(CompareAsCString::CompareInPlace(nullptr, 0, "", 1), 0);
+}
+
+TEST(  //
+    CompareAsCStringTest,
+    InPlaceComparisonReadsOnlyGivenRanges)
+{
+  // sanitizers detect reads of the outside of the region without '\0'
+  constexpr size_t kLen = 4;
+  const std::vector<char> corrupted(kLen, 'a');
+  EXPECT_EQ(CompareAsCString::CompareInPlace("aaaaaaaa", 9, corrupted.data(), kLen), 0);
+  EXPECT_LT(CompareAsCString::CompareInPlace("aa", 3, corrupted.data(), kLen), 0);
+  EXPECT_GT(CompareAsCString::CompareInPlace("ab", 3, corrupted.data(), kLen), 0);
+}
+
+/*----------------------------------------------------------------------------*
+ * Concepts for comparators
+ *----------------------------------------------------------------------------*/
+
+TEST(  //
+    InPlaceComparableTest,
+    OnlyComparatorsWithInPlaceComparisonSatisfyConcept)
+{
+  struct Throwable {
+    auto CompareInPlace(const void*, size_t, const void*, size_t) const -> int;
+  };
+  struct FixedKey {
+    std::array<std::byte, 64> data;
+  };
+  struct FixedComp {
+    auto CompareInPlace(const FixedKey&, size_t, const void*, size_t) const noexcept -> int;
+  };
+
+  EXPECT_TRUE((InPlaceComparable<CompareAsCString, std::byte*>));
+  EXPECT_TRUE((InPlaceComparable<FixedComp, FixedKey>));
+  EXPECT_FALSE((InPlaceComparable<CompareAsCString, FixedKey>));
+  EXPECT_FALSE((InPlaceComparable<CompareAsCString, char*>));  // stored as pointers by default
+  EXPECT_FALSE((InPlaceComparable<CompareAsCString, uint64_t>));
+  EXPECT_FALSE((InPlaceComparable<std::less<>, uint64_t>));
+  EXPECT_FALSE((InPlaceComparable<Throwable, std::byte*>));  // must be noexcept
 }
 
 /*----------------------------------------------------------------------------*

@@ -78,7 +78,9 @@ OptiQL::AcquireX(  //
   auto* const qnode = new (QNodeHolder::GetQNode(qid)) QNode{};
   const auto qid_bits = (static_cast<uint64_t>(qid) << kQIDShift) | kXLock;
 
-  auto cur = LockWord().load(kRelaxed);
+  // use acquire loads because the caller continues optimistic reads with the
+  // loaded version if the verification fails
+  auto cur = LockWord().load(kAcquire);
   while (true) {
     const auto cur_ver = static_cast<uint32_t>(cur & kVersionMask);
     if ((ver ^ cur_ver) & mask) {
@@ -88,7 +90,7 @@ OptiQL::AcquireX(  //
     }
     // replace the tail and clear the opportunistic read flag, keeping the version
     const auto new_tail = (cur & kVersionMask) | qid_bits;
-    if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kRelaxed)) break;
+    if (LockWord().compare_exchange_weak(cur, new_tail, kAcqRel, kAcquire)) break;
     CPP_UTILITY_SPINLOCK_HINT
   }
 

@@ -3,6 +3,12 @@ enabledFileTypes:
   "*": true
   ignore: false
 useGitignore: true
+ignorePaths:
+  - .clang-format
+  - .clang-tidy
+  - .gitignore
+  - .vscode
+  - cspell.yaml
 ignoreRegExpList:
   # include directives (e.g., `#include <cstddef>`)
   - "/#include\\s*[<\"][^>\"]*[>\"]/g"
@@ -28,6 +34,7 @@ words:
   - bulkloaded
   - bulkloading
   - cpusets
+  - Crummey
   - ctest
   - dbgroup
   - endfunction
@@ -40,6 +47,7 @@ words:
   - Kaufmann
   - llcs
   - Masson
+  - Mellor
   - NEDO
   - NUMA
   - numactl
@@ -52,6 +60,8 @@ words:
   - qnode
   - qnodes
   - setarch
+  - SNZI
+  - SPAA
   - SPLITMIX
   - STREQ
   - STREQUAL

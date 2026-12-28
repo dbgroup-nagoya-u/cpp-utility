@@ -59,6 +59,12 @@ Each queue node has a lock state with the same layout except for the last bit. I
 | :-----------: | :-------------: | :-------------------: | :-----------------: |
 | an owner flag | an IX lock flag | a shared lock counter | a next node pointer |
 
+Extending the MCS lock to support shared locks is not new. The fair reader-writer lock by Mellor-Crummey and Scott [^2] enqueues a node for every thread and maintains the number of active readers in a counter separate from the tail pointer. The FOLL lock [^3] allows successive readers to share a single queue node. Our MCS lock also shares a queue node among successive shared lock requests but differs from the FOLL lock in the following points.
+
+- Our lock embeds the shared lock counter in the same 64-bit word as the tail node pointer, and a thread requesting an SIX or X lock moves the counter to its own queue node when it enqueues the node. The FOLL lock instead uses a scalable nonzero indicator (C-SNZI) for each reader node to reduce writes to shared data. Thus, our lock is more compact, but every shared lock request modifies the lock state.
+- Shared lock requests that follow an SIX or X lock do not enqueue a new node; they take over the node of the preceding lock owner. The FOLL lock enqueues a reader node after a writer node.
+- Our lock supports SIX locks in addition to S and X locks.
+
 Our MCS lock allows shared and shared-with-intent-exclusive locks, but note that *a queue orders their lock acquisitions*. For example, assume that five threads request locks to our MCS lock in the following order.
 
 1. Thread 1: An exclusive lock.
@@ -147,6 +153,8 @@ stateDiagram-v2
     XGuard --> Pessimistic
 ```
 
+Optimistic readers wait only while a thread may be modifying data, that is, while the X lock flag is set and the shared lock counter is zero. A thread requesting an X lock sets the flag first to block new shared locks and modifies data only after the existing shared lock holders release their locks. Thus, optimistic reads are still valid while the counter is not zero even if the flag is set. SIX locks do not block optimistic reads either.
+
 If version verification fails repeatedly, `VerifyVersion` with the `max_retry` argument falls back to a shared lock to avoid starving readers. We emphasize that only a single thread acquires a shared lock even if multiple threads fall back; the other threads continue with version-based optimistic reads while that thread holds the shared lock. The next call of `VerifyVersion` releases the shared lock and returns `true`.
 
 ### class OptimisticLock
@@ -161,15 +169,17 @@ This lock uses *back-off* to schedule threads requesting lock acquisition, so ge
 
 ### class OMCSLock
 
-We have also implemented an optimistic MCS (OMCS) lock, which extends OptiQL [^2] to support shared and shared-with-intent-exclusive locks. Like `MCSLock`, this lock orders lock acquisitions with a queue. As in `OptimisticLock`, optimistic readers wait only while a thread holds an X lock, that is, after `UpgradeToX` has waited for the preceding shared lock holders; SIX locks do not block optimistic reads.
+We have also implemented an optimistic MCS (OMCS) lock, which extends OptiQL [^4] to support shared and shared-with-intent-exclusive locks. This lock orders only SIX and X locks with a queue. In contrast to `MCSLock`, shared locks do not join the queue because optimistic readers use them only in limited situations, such as assisting writers and falling back from optimistic reads.
 
-We maintain the internal lock state according to the following table. The last bit represents an X lock, and the second-to-last bit is an IX lock flag, which represents that the owner of the tail queue node holds (or waits for) an SIX or X lock as in `MCSLock`. The following 14 bits preserve the number of threads that hold (or wait for) shared locks after the tail queue node, and the next 16 bits contain the ID of the tail queue node. The remaining bits contain the current version value.
+We maintain the internal lock state according to the following table. The last bit represents an X lock, and the second-to-last bit is an IX lock flag, which represents that the owner of the tail queue node holds (or waits for) an SIX or X lock as in `MCSLock`. The following 14 bits preserve the number of threads that have acquired shared locks, and the next 16 bits contain the ID of the tail queue node, which is valid only when the IX lock flag is set. The remaining bits contain the current version value.
 
 |       63       |       62        |         61-48         |     47-32      |      31-0       |
 | :------------: | :-------------: | :-------------------: | :------------: | :-------------: |
 | an X lock flag | an IX lock flag | a shared lock counter | a tail node ID | a version value |
 
-Queue nodes are preallocated in a global array and identified by 16-bit IDs, and each thread caches some of them for reuse. Since the lock state embeds a node ID instead of a pointer, it can hold a version value in the same 64-bit word. Each queue node has an owner flag, an IX lock flag, and a shared lock counter as in `MCSLock`, and the lock is passed to the successor in the same manner.
+As in `OptimisticLock`, the lock state solely manages shared locks. A thread acquires a shared lock immediately by incrementing the counter if the X lock flag is not set, regardless of whether other threads hold or wait for SIX locks. A thread requesting an X lock first acquires an SIX lock via the queue, sets the X lock flag to block new shared locks, and then waits for the existing shared lock holders to release their locks. Note that the order between shared locks and SIX/X locks is not fair: shared lock requests can overtake the SIX/X lock requests waiting in the queue, and they may have to wait while X locks are acquired in succession.
+
+Queue nodes are preallocated in a global array and identified by 16-bit IDs, and each thread caches some of them for reuse. Since the lock state embeds a node ID instead of a pointer, it can hold a version value in the same 64-bit word. Each queue node has only a pointer to the next node and a flag for receiving the lock from the predecessor, and shared locks do not use queue nodes.
 
 ### Example of Usages
 
@@ -217,4 +227,6 @@ for (auto &&opt_guard = opt_lock.GetVersion();;) {  // keep a version-based guar
 ```
 
 [^1]: M. Herlihy et al., “The art of multiprocessor programming,” chapter 7, Morgan Kaufmann, 2nd edition, 2021.
-[^2]: G. Shi et al., "OptiQL: Robust Optimistic Locking for Memory-Optimized Indexes," PACMMOD, vol. 1, no. 3, article 216, 2023.
+[^2]: J. M. Mellor-Crummey and M. L. Scott, "Scalable Reader-Writer Synchronization for Shared-Memory Multiprocessors," Proc. PPoPP, pp. 106-113, 1991.
+[^3]: Y. Lev et al., "Scalable Reader-Writer Locks," Proc. SPAA, pp. 101-110, 2009.
+[^4]: G. Shi et al., "OptiQL: Robust Optimistic Locking for Memory-Optimized Indexes," PACMMOD, vol. 1, no. 3, article 216, 2023.

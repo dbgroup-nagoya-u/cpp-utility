@@ -31,7 +31,11 @@
     "**/.hg": true,
     "**/CVS": true,
     "**/.DS_Store": true,
-    "**/build": true,
+    // show only the sources of dependencies in build directories
+    "build/[!v]*": true,
+    "build/vscode/[!_]*": true,
+    "build/vscode/_deps/*-build": true,
+    "build/vscode/_deps/*-subbuild": true,
     "**/.cache": true,
   },
   "files.watcherExclude": {
@@ -40,6 +44,8 @@
     "**/node_modules/*/**": true,
     "**/.hg/store/**": true,
   },
+  // search files ignored by Git (i.e., the sources of dependencies) as well
+  "search.useIgnoreFiles": false,
   // C/C++ settings
   "C_Cpp.intelliSenseEngine": "disabled",
   "clangd.path": "/usr/bin/clangd",
@@ -51,7 +57,7 @@
   ],
   // unit test settings
   "testMate.cpp.test.runtimeLimit": 60,
-  "testMate.cpp.test.executables": "build/vscode/test/**/*_test",
+  "testMate.cpp.test.executables": "build/vscode/test/*_test",
   // cmake settings
   "[cmake]": {
     "editor.autoIndent": "brackets",

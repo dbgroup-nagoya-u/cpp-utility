@@ -87,11 +87,6 @@ struct LockTraits<MCSLock> {
   static constexpr bool kSIXBlocksS = true;
 };
 
-template <>
-struct LockTraits<OMCSLock> {
-  static constexpr bool kSIXBlocksS = true;
-};
-
 /**
  * @brief A concept for representing locks with an optional `ImmediateVerify` API.
  *
@@ -834,16 +829,52 @@ class LockFixture : public ::testing::Test
    *##########################################################################*/
 
   /**
+   * @brief Verify that optimistic reads succeed without waiting while an X lock
+   * request waits for an S lock to be released.
+   *
+   */
+  void
+  VerifyOptimisticReadsWithWaitingXLock()
+    requires HybridLockable<Lock>
+  {
+    auto old_guard = lock_.GetVersion();
+    auto immediate_guard = lock_.GetVersion();
+    typename Lock::OptGuard new_guard{};
+    bool verified{};
+    std::thread reader{};
+    {
+      [[maybe_unused]] const auto s_guard = lock_.LockS();
+      RunInAnotherThread([this] { return lock_.LockX(); }, kExpectFail);
+
+      std::promise<void> p{};
+      const auto f = p.get_future();
+      reader = std::thread{[&, p = std::move(p)]() mutable {
+        verified = old_guard.VerifyVersion();
+        if constexpr (ImmediatelyVerifiable<Lock>) {
+          verified = immediate_guard.ImmediateVerify() && verified;
+        }
+        new_guard = lock_.GetVersion();
+        verified = new_guard.VerifyVersion() && verified;
+        p.set_value();
+      }};
+      EXPECT_EQ(f.wait_for(kTimeLimitForSuccess), std::future_status::ready);
+    }
+    reader.join();
+    t_.join();
+    EXPECT_TRUE(verified);
+    EXPECT_FALSE(new_guard.VerifyVersion());  // the X lock has changed the version
+  }
+
+  /**
    * @brief Run a given procedure while another thread holds a lock.
    *
    * @param lock A target lock.
    * @param lock_type A lock type held by another thread (`kSLock` or
    * `kSIXLock`).
    * @param func A procedure to be run after the lock is acquired.
-   * @note Falling back to an S lock may wait for the preceding SIX lock (e.g.,
-   * in OMCS locks), so the holder releases an SIX lock after `kWaitTimeMill`
-   * even if the procedure has not finished. An S lock is released only after
-   * the procedure finishes.
+   * @note The holder releases its lock only after the procedure finishes, so the
+   * procedure must not wait for the lock (e.g., falling back to an S lock must
+   * coexist with an SIX lock).
    */
   template <class Func>
   static void
@@ -862,7 +893,7 @@ class LockFixture : public ::testing::Test
       } else {
         [[maybe_unused]] const auto six_guard = lock->LockSIX();
         locked.set_value();
-        static_cast<void>(f.wait_for(kWaitTimeMill));
+        f.wait();
       }
     }};
     locked.get_future().wait();
